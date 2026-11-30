@@ -13,6 +13,8 @@
 #include <Atomic/Scene/Scene.h>
 #include <string>
 #include <vector>
+#include "AssetPipeline.h"
+#include <sys/stat.h>
 
 namespace Hell
 {
@@ -240,29 +242,20 @@ public:
     bool Save(const String& path)
     {
         FinishEdit();
-        const String temporary = path + ".hell-tmp";
-        FileSystem* fs = context_->GetSubsystem<FileSystem>();
-        if (path.Empty() || fs->Exists(temporary))
+        struct stat info;
+        if (path.Empty() || GetExtension(path)!=".xml") { error_="Choose a scene XML path."; return false; }
+        if (lstat(path.CString(),&info)==0)
         {
-            error_ = "Empty path or existing .hell-tmp file; nothing was overwritten.";
-            return false;
+            if (!S_ISREG(info.st_mode) || info.st_size>32*1024*1024)
+            { error_="Scene destination must be a regular scene XML file."; return false; }
+            File input(context_,path,FILE_READ); XMLFile xml(context_);
+            if (!input.IsOpen() || !xml.Load(input) || xml.GetRoot().GetName()!="scene")
+            { error_="Destination is not a scene XML file; nothing was overwritten."; return false; }
         }
-        File file(context_, temporary, FILE_WRITE);
-        if (!file.IsOpen() || !scene_->SaveXML(file))
-        {
-            file.Close();
-            fs->Delete(temporary);
-            error_ = "Could not write scene. Check the destination directory.";
-            return false;
-        }
-        file.Flush();
-        file.Close();
-        if (!fs->Rename(temporary, path))
-        {
-            fs->Delete(temporary);
-            error_ = "Could not replace scene file; original was preserved.";
-            return false;
-        }
+        const std::string bytes=Snapshot(); std::string detail;
+        if (bytes.empty() || bytes.size()>32*1024*1024 ||
+            !SaveAsset(GetPath(path).Empty() ? "." : GetPath(path).CString(),GetFileNameAndExtension(path).CString(),bytes,true,detail))
+        { error_=detail.empty() ? "Scene is empty or larger than 32 MiB." : detail.c_str(); return false; }
         dirty_ = false;
         error_.Clear();
         return true;
@@ -271,6 +264,9 @@ public:
     bool Load(const String& path)
     {
         FinishEdit();
+        struct stat info;
+        if (lstat(path.CString(),&info) || !S_ISREG(info.st_mode) || info.st_size<=0 || info.st_size>32*1024*1024)
+        { error_="Choose a regular scene XML file no larger than 32 MiB."; return false; }
         File file(context_, path, FILE_READ);
         if (!file.IsOpen() || !file.GetSize() || file.GetSize() > 32 * 1024 * 1024)
         {

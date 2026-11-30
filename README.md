@@ -30,13 +30,19 @@ The editor target also builds `HellPlayer` and copies its runtime resources. The
 - Dockable hierarchy, viewport, inspector, assets, and scene-document panels; layouts persist between runs. **View → Reset workspace** restores the default layout.
 - Move, rotate, and scale viewport gizmos with local/world translation and rotation; scale handles use local axes. Toggle snapping and configure increments in the viewport toolbar. Each drag is one undo action; Escape or loss of application focus cancels it.
 - Select nodes, edit transforms and supported component properties, add/remove components, duplicate nodes, and undo/redo edits.
-- In **Assets**, mount a project containing `Resources/`, or a resource directory directly. Browse XML scenes and assign compatible resources through the inspector. Restart to change resource roots.
+- In **Assets**, mount a project containing `Resources/`, or a resource directory directly. Browse XML scenes and assign compatible resources through the inspector. Use **Project → Open** to switch project resource roots without restarting.
 - **Play** opens a temporary snapshot, including unsaved edits, in another process. **Stop** or the player's **Escape** key closes it. Simulation changes are not written back to the editor.
-- Save/load uses engine XML scenes. Save before closing if you want to keep changes.
+- **Scene → Open / Save / Save As** uses engine XML scenes; Ctrl+O, Ctrl+S and Ctrl+Shift+S are supported. New scenes are untitled until saved. Scene/project changes and quitting offer Save / Discard / Cancel for unsaved scene or material edits.
 
 Viewport tools: **Q** select, **W** move, **E** rotate, **R** scale, **X** local/world. These shortcuts apply over the viewport when not typing or flying.
 
 Controls: right mouse + **WASD/QE** to fly, wheel to dolly, **F** over the viewport to focus selection. **Ctrl+S** saves; **Ctrl+Z/Y** undoes/redoes; **Ctrl+D** duplicates; **Delete** removes the selected node.
+
+## Projects and scenes
+
+**Project → Create** creates `Project.hell.xml` and `Resources/` in an existing empty directory. **Project → Open** accepts that project XML; resources must remain inside its directory. Scene Open/Save As paths must be inside the mounted resource root. Existing non-scene XML and symlink save targets are protected; Save As asks before replacing an existing scene.
+
+After saving a scene, **Project → Set current scene as startup** records its relative resource path. Recent project/scene menus and the last opened project/scene persist in editor preferences. On startup the editor attempts to restore that session; missing or malformed files leave a usable workspace and an error in the status panel. Failed project loads retain the previous scene and undo history. Stop the player before switching projects; Play uses the active resource root and a separate snapshot, not the saved scene file.
 
 ## Assets and materials
 
@@ -48,7 +54,7 @@ This importer does not import MTL files, material groups, smoothing groups, anim
 
 **New material** creates a staged material. Edit diffuse color, shininess, one of the offered techniques and a diffuse texture resource path. **Save material** writes project material XML; **Assign saved material (slot 0)** assigns it to a selected StaticModel/CustomGeometry with scene undo support. Other engine-supported material properties are retained by editing a clone.
 
-Material previews do not modify live scene materials until Save. Replacing a material file requires confirmation; asset-file writes themselves are **not part of scene undo**. Dirty material edits are guarded when switching assets or quitting. CoreData, non-material XML and symlink output targets are protected.
+Material previews do not modify live scene materials until Save. Replacing a material file requires confirmation; asset-file writes themselves are **not part of scene undo**. Dirty material edits are guarded when switching assets, scenes, projects or quitting. CoreData, non-material XML and symlink output targets are protected.
 
 ## Status
 

@@ -19,6 +19,7 @@ public:
     void NewMaterial(Atomic::String& status);
     void ShowImporter(Atomic::String& status) { if (materialDirty_) status="Save or discard material edits before importing."; else importer_=true; }
     bool ConsumeRefresh() { bool v=refresh_; refresh_=false; return v; }
+    bool SaveConfirmed(Atomic::String& status) { return !materialDirty_ || Save(status,true); }
     bool IsDirty() const { return materialDirty_; }
     bool IsMaterial(const Atomic::String& relative) const { return relative==selected_ && material_.NotNull(); }
 private:

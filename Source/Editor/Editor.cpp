@@ -42,6 +42,8 @@
 #include "EditorTheme.h"
 #include "GizmoTransform.h"
 #include "AssetWorkspace.h"
+#include "ProjectWorkspace.h"
+#include "ProjectTests.h"
 #include <ImGuizmo.h>
 #include <imgui_internal.h>
 
@@ -74,7 +76,8 @@ public:
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         for (const String& arg : GetArguments())
         {
-            selfTest_ |= arg == "--self-test" || arg == "--gizmo-self-test" || arg == "--asset-self-test";
+            selfTest_ |= arg == "--self-test" || arg == "--gizmo-self-test" || arg == "--asset-self-test" || arg == "--project-self-test";
+            projectSelfTest_ |= arg == "--project-self-test";
             assetSelfTest_ |= arg == "--asset-self-test";
             gizmoSelfTest_ |= arg == "--gizmo-self-test";
             smokeTest_ |= arg == "--smoke-test";
@@ -91,7 +94,9 @@ public:
         engineParameters_[EP_RESOURCE_PREFIX_PATHS] = "";
         engineParameters_[EP_RESOURCE_PATHS] = GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/CoreData;" + GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/Editor";
         std::snprintf(path_, sizeof(path_), "%sScene.xml", preferences.CString());
-        iniPath_ = preferences + "workspace-v08.ini";
+        iniPath_ = preferences + "workspace-v09.ini";
+        sessionPath_ = preferences + "session-v09.xml";
+        path_[0]=0;
     }
 
     void Start() override
@@ -99,7 +104,8 @@ public:
         document_.reset(new SceneDocument(context_));
         if (selfTest_)
         {
-            if (assetSelfTest_) RunAssetTests();
+            if (projectSelfTest_) { exitCode_=RunProjectChecks(context_); engine_->Exit(); }
+            else if (assetSelfTest_) RunAssetTests();
             else if (gizmoSelfTest_) RunGizmoTests();
             else RunTests();
             return;
@@ -121,6 +127,22 @@ public:
         SubscribeToEvent(E_SYSTEMUIFRAME, ATOMIC_HANDLER(HellEditor, Draw));
         SubscribeToEvent(E_BEGINFRAME, ATOMIC_HANDLER(HellEditor, FrameStart));
         status_ = "Ready. Open Assets to connect a resource folder, or start editing the scene.";
+        if (session_.Load(context_,sessionPath_))
+        {
+            const String lastProject=session_.project, lastScene=session_.scene;
+            if (!lastProject.Empty())
+            {
+                Hell::ProjectInfo info; String error;
+                if (Hell::ReadProject(context_,lastProject,info,error)) SwitchProject(info);
+                else status_="Last project was not reopened: "+error;
+            }
+            if (lastProject.Empty() && !session_.resources.Empty())
+            {
+                std::snprintf(projectPath_,sizeof(projectPath_),"%s",session_.resources.CString()); MountResources();
+            }
+            if (!lastScene.Empty() && (lastProject.Empty() || project_.file==lastProject))
+                OpenScene(lastScene);
+        }
         engine_->SetAutoExit(false);
         SubscribeToEvent(E_EXITREQUESTED, ATOMIC_HANDLER(HellEditor, RequestExit));
     }
@@ -160,7 +182,7 @@ private:
         texture_->GetRenderSurface()->SetUpdateMode(SURFACE_UPDATEALWAYS);
     }
 
-    void RequestExit(StringHash, VariantMap&) { action_ = 3; }
+    void RequestExit(StringHash, VariantMap&) { RequestAction(3); }
 
     void FrameStart(StringHash, VariantMap&)
     {
@@ -190,7 +212,7 @@ private:
     void RequestAction(int action)
     {
         document_->FinishEdit();
-        if (document_->IsDirty() || (action == 3 && assets_ && assets_->IsDirty()))
+        if (document_->IsDirty() || (assets_ && assets_->IsDirty()))
             action_ = action;
         else
             ApplyAction(action);
@@ -199,23 +221,157 @@ private:
     void ApplyAction(int action)
     {
         if (action == 1)
-            document_->New();
+        {
+            document_->New(); path_[0]=0; RememberSession();
+        }
         else if (action == 2)
-            status_ = document_->Load(path_) ? "Scene loaded." : document_->Error();
+            OpenScene(sceneInput_);
         else if (action == 3)
             quit_ = true;
         else if (action == 4)
         {
-            if (document_->Load(pendingScene_))
-            {
-                std::snprintf(path_, sizeof(path_), "%s", pendingScene_.CString());
-                status_ = "Project scene loaded.";
-            }
-            else
-                status_ = document_->Error();
+            OpenScene(pendingScene_);
             pendingScene_.Clear();
         }
+        else if (action == 5)
+            SwitchProject(pendingProject_);
         viewport_->SetScene(document_->GetScene());
+    }
+
+    void RememberSession()
+    {
+        session_.Remember(project_.file,path_); session_.resources=resourceRoot_;
+        if (!session_.Save(context_,sessionPath_)) status_ += " Session could not be saved.";
+    }
+
+    bool OpenScene(const String& file)
+    {
+        const String resolved=CanonicalPath(file);
+        if (resolved.Empty() || GetExtension(resolved)!=".xml" || resolved.Length()>=sizeof(path_))
+        { status_="Choose an existing scene XML file."; return false; }
+        if (!resourceRoot_.Empty() && !IsWithin(resourceRoot_,resolved))
+        { status_="Scene must be inside the current project resource directory."; return false; }
+        if (!document_->Load(resolved)) { status_=document_->Error(); return false; }
+        std::snprintf(path_,sizeof(path_),"%s",resolved.CString());
+        viewport_->SetScene(document_->GetScene()); status_="Scene opened."; RememberSession(); return true;
+    }
+
+    bool SaveScene(bool saveAs=false)
+    {
+        if (saveAs || !path_[0])
+        {
+            sceneDialog_=2; replaceScene_=false;
+            std::snprintf(sceneInput_,sizeof(sceneInput_),"%s",path_[0] ? path_ :
+                (resourceRoot_.Empty() ? (GetSubsystem<FileSystem>()->GetAppPreferencesDir("HellEngine","Editor")+"Scene.xml").CString() : (resourceRoot_+"/Scene.xml").CString()));
+            return false;
+        }
+        if (!document_->Save(path_)) { status_=document_->Error(); return false; }
+        status_="Scene saved."; RememberSession(); return true;
+    }
+
+    bool SwitchProject(const Hell::ProjectInfo& info)
+    {
+        if (play_.IsRunning()) { status_="Stop the player before changing projects."; return false; }
+        auto* cache=GetSubsystem<ResourceCache>();
+        if (cache->GetNumBackgroundLoadResources()) { status_="Wait for background resource loading to finish before switching projects."; return false; }
+        const String oldRoot=resourceRoot_;
+        auto previousResources=Hell::DetachProjectResources(context_,oldRoot);
+        auto previousDocument=std::move(document_);
+        auto previousAssets=std::move(assets_);
+        viewport_->SetScene(nullptr);
+        if (!oldRoot.Empty()) cache->RemoveResourceDir(oldRoot);
+        bool mounted=cache->AddResourceDir(info.resources);
+        document_.reset(new SceneDocument(context_));
+        const bool loaded=mounted && (info.scene.Empty() || document_->Load(info.scene));
+        if (!loaded)
+        {
+            const String failure=mounted ? document_->Error() : "Resource directory could not be mounted.";
+            document_.reset(); Hell::DetachProjectResources(context_,info.resources); cache->RemoveResourceDir(info.resources);
+            if (!oldRoot.Empty()) cache->AddResourceDir(oldRoot);
+            for (const auto& resource:previousResources) cache->AddManualResource(resource);
+            document_=std::move(previousDocument);
+            status_="Previous scene restored. "+failure;
+        }
+        else
+        {
+            resourceRoot_=info.resources; project_=info;
+            std::snprintf(path_,sizeof(path_),"%s",info.scene.CString());
+            status_="Project opened: "+info.name;
+        }
+        if (loaded) assets_.reset(new Hell::AssetWorkspace(context_));
+        else assets_=std::move(previousAssets);
+        assets_->SetRoot(resourceRoot_);
+        assetFolder_=resourceRoot_; selectedAsset_.Clear(); RefreshAssets();
+        viewport_->SetScene(document_->GetScene());
+        if (loaded) RememberSession(); return loaded;
+    }
+
+    void WorkspaceDialogs()
+    {
+        if (sceneDialog_) ImGui::OpenPopup("Scene file");
+        ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x*.5f,ImGui::GetIO().DisplaySize.y*.5f),ImGuiCond_Always,ImVec2(.5f,.5f));
+        ImGui::SetNextWindowSize(ImVec2(620,240));
+        if (ImGui::BeginPopupModal("Scene file",nullptr,ImGuiWindowFlags_NoResize))
+        {
+            ImGui::TextUnformatted(sceneDialog_==1 ? "Open scene XML (absolute path)" : "Save scene as (absolute XML path)");
+            ImGui::SetNextItemWidth(560); if (ImGui::InputText("##ScenePath",sceneInput_,sizeof(sceneInput_))) replaceScene_=false;
+            if (ImGui::Button(sceneDialog_==1 ? "Open" : "Save"))
+            {
+                if (sceneDialog_==1) { pendingScene_=sceneInput_; sceneDialog_=0; ImGui::CloseCurrentPopup(); RequestAction(4); }
+                else
+                {
+                    const String candidate=sceneInput_,parent=CanonicalPath(GetPath(candidate));
+                    if (!candidate.StartsWith("/") || GetExtension(candidate)!=".xml" || parent.Empty() ||
+                        (!resourceRoot_.Empty() && !IsWithin(resourceRoot_,parent)))
+                        status_="Choose an absolute XML path inside the current resource directory.";
+                    else if (GetSubsystem<FileSystem>()->Exists(candidate)) replaceScene_=true;
+                    else if (document_->Save(candidate))
+                    {
+                        std::snprintf(path_,sizeof(path_),"%s",candidate.CString()); status_="Scene saved."; RememberSession();
+                        sceneDialog_=0; ImGui::CloseCurrentPopup();
+                    }
+                    else status_=document_->Error();
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) { sceneDialog_=0; resumeAction_=0; replaceScene_=false; ImGui::CloseCurrentPopup(); }
+            ImGui::TextWrapped("%s",status_.CString());
+            if (replaceScene_)
+            {
+                ImGui::TextUnformatted("File exists. Replace this scene?");
+                if (ImGui::Button("Confirm replace"))
+                {
+                    if (document_->Save(sceneInput_))
+                    { std::snprintf(path_,sizeof(path_),"%s",sceneInput_); status_="Scene saved."; RememberSession(); sceneDialog_=0; ImGui::CloseCurrentPopup(); }
+                    else status_=document_->Error();
+                    replaceScene_=false;
+                }
+                ImGui::SameLine(); if (ImGui::Button("Keep existing")) replaceScene_=false;
+            }
+            ImGui::EndPopup();
+        }
+        if (projectDialog_) ImGui::OpenPopup("Project workspace");
+        ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x*.5f,ImGui::GetIO().DisplaySize.y*.5f),ImGuiCond_Always,ImVec2(.5f,.5f));
+        ImGui::SetNextWindowSize(ImVec2(620,260));
+        if (ImGui::BeginPopupModal("Project workspace",nullptr,ImGuiWindowFlags_NoResize))
+        {
+            ImGui::TextUnformatted(projectDialog_==1 ? "Open Project.hell.xml (absolute path)" : "Create project in an existing empty directory");
+            ImGui::SetNextItemWidth(560); ImGui::InputText("##ProjectFile",projectInput_,sizeof(projectInput_));
+            if (projectDialog_==2) ImGui::InputText("Name",projectName_,sizeof(projectName_));
+            if (ImGui::Button(projectDialog_==1 ? "Open project" : "Create project"))
+            {
+                const bool ok=projectDialog_==1 ? Hell::ReadProject(context_,projectInput_,pendingProject_,status_) :
+                    Hell::CreateProject(context_,projectInput_,projectName_,pendingProject_,status_);
+                if (ok) { projectDialog_=0; ImGui::CloseCurrentPopup(); RequestAction(5); }
+            }
+            ImGui::SameLine(); if (ImGui::Button("Cancel")) { projectDialog_=0; ImGui::CloseCurrentPopup(); }
+            ImGui::TextWrapped("%s",status_.CString()); ImGui::EndPopup();
+        }
+        if (resumeAction_ && !sceneDialog_)
+        {
+            const int next=resumeAction_; resumeAction_=0;
+            if (!document_->IsDirty()) RequestAction(next);
+        }
     }
 
     bool MatchesHierarchy(Node* node) const
@@ -754,6 +910,7 @@ private:
         assetFolder_ = root;
         RefreshAssets();
         status_ = "Resources mounted. CoreData keeps priority. Select an asset for preview, or import a static OBJ.";
+        RememberSession();
     }
 
     void AssetBrowser()
@@ -770,7 +927,7 @@ private:
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputTextWithHint("##ProjectFolder", "/absolute/path/to/project", projectPath_, sizeof(projectPath_));
             if (ImGui::Button("Mount resources")) MountResources();
-            ImGui::TextWrapped("One resource root per session. Mount it to import OBJ, edit materials and preview assets.");
+            ImGui::TextWrapped("Mount a loose resource folder, or use Project to create/open a project workspace.");
         }
         if (!resourceRoot_.Empty())
         {
@@ -873,10 +1030,10 @@ private:
         if (!ImGui::IsAnyItemActive() && !gizmoEditing_)
             document_->FinishEdit();
         ImGuiIO& io = ImGui::GetIO();
-        if (!io.WantTextInput && !ImGui::IsAnyItemActive() && !gizmoEditing_)
+        if (!io.WantTextInput && !ImGui::IsAnyItemActive() && !gizmoEditing_ && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId))
         {
-            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
-                status_ = document_->Save(path_) ? "Scene saved." : document_->Error();
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) SaveScene(io.KeyShift);
+            if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_O, false)) sceneDialog_=1;
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false))
             {
                 if (io.KeyShift) document_->Redo();
@@ -894,9 +1051,30 @@ private:
             if (ImGui::BeginMenu("Scene"))
             {
                 if (ImGui::MenuItem("New")) RequestAction(1);
-                if (ImGui::MenuItem("Save", "Ctrl+S")) status_ = document_->Save(path_) ? "Scene saved." : document_->Error();
-                if (ImGui::MenuItem("Load")) RequestAction(2);
+                if (ImGui::MenuItem("Save", "Ctrl+S")) SaveScene();
+                if (ImGui::MenuItem("Open...", "Ctrl+O")) sceneDialog_=1;
+                if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S")) SaveScene(true);
+                if (ImGui::BeginMenu("Recent scenes"))
+                {
+                    for (const auto& file:session_.recentScenes) if (ImGui::MenuItem(file.CString())) { pendingScene_=file; RequestAction(4); }
+                    ImGui::EndMenu();
+                }
                 if (ImGui::MenuItem("Quit")) RequestAction(3);
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Project"))
+            {
+                if (ImGui::MenuItem("Create...")) projectDialog_=2;
+                if (ImGui::MenuItem("Open...")) projectDialog_=1;
+                if (ImGui::BeginMenu("Recent projects"))
+                {
+                    for (const auto& file:session_.recentProjects) if (ImGui::MenuItem(file.CString()))
+                    { if (Hell::ReadProject(context_,file,pendingProject_,status_)) RequestAction(5); }
+                    ImGui::EndMenu();
+                }
+                if (ImGui::MenuItem("Set current scene as startup",nullptr,false,!project_.file.Empty() && path_[0] && !document_->IsDirty()))
+                { if (Hell::SetStartupScene(context_,project_,path_,status_)) status_="Project startup scene updated."; }
+                ImGui::TextDisabled("%s",project_.name.Empty() ? "No project file" : project_.name.CString());
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Edit"))
@@ -921,7 +1099,7 @@ private:
                 ImGui::EndMenu();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("HELL  /  Native workspace 0.8");
+            ImGui::TextDisabled("HELL  /  Native workspace 0.9");
             ImGui::EndDisabled();
             ImGui::EndMainMenuBar();
         }
@@ -938,7 +1116,7 @@ private:
         ImGui::SameLine(84);
         if (ImGui::Button("New")) RequestAction(1);
         ImGui::SameLine();
-        if (ImGui::Button("Save")) status_ = document_->Save(path_) ? "Scene saved." : document_->Error();
+        if (ImGui::Button("Save")) SaveScene();
         ImGui::SameLine();
         if (ImGui::Button("Assets")) showAssets_ = true;
         ImGui::SameLine();
@@ -960,7 +1138,7 @@ private:
             status_ = play_.Status().c_str();
         }
         ImGui::SameLine();
-        ImGui::TextDisabled(document_->IsDirty() ? "Unsaved changes" : "Saved / new scene");
+        ImGui::TextDisabled("%s%s",path_[0] ? GetFileNameAndExtension(path_).CString() : "Untitled scene",document_->IsDirty() ? " *" : "");
         ImGui::EndDisabled();
         ImGui::End();
         Workspace(width, height, menuHeight + toolbarHeight, footerHeight);
@@ -988,10 +1166,11 @@ private:
         Panel("Scene file / status");
         ImGui::TextUnformatted("Scene document");
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputText("Path", path_, sizeof(path_));
-        if (ImGui::Button("Save scene")) status_ = document_->Save(path_) ? "Scene saved." : document_->Error();
+        ImGui::TextWrapped("%s%s",path_[0] ? path_ : "Untitled scene",document_->IsDirty() ? " *" : "");
+        if (ImGui::Button("Save scene")) SaveScene();
         ImGui::SameLine();
-        if (ImGui::Button("Load scene")) RequestAction(2);
+        if (ImGui::Button("Open scene")) sceneDialog_=1;
+        ImGui::SameLine(); if (ImGui::Button("Save As")) SaveScene(true);
         ImGui::SameLine();
         if (ImGui::Button("Undo")) document_->Undo();
         ImGui::SameLine();
@@ -1015,7 +1194,7 @@ private:
         ImGui::End();
         if (action_)
         {
-            if (!document_->IsDirty() && !(action_ == 3 && assets_->IsDirty()))
+            if (!document_->IsDirty() && !assets_->IsDirty())
             {
                 const int action = action_;
                 action_ = 0;
@@ -1024,13 +1203,26 @@ private:
             else
                 ImGui::OpenPopup("Unsaved changes");
         }
-        if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        ImGui::SetNextWindowPos(ImVec2(width*.5f,height*.5f),ImGuiCond_Appearing,ImVec2(.5f,.5f));
+        ImGui::SetNextWindowSize(ImVec2(560,180),ImGuiCond_Appearing);
+        if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_NoResize))
         {
-            ImGui::TextUnformatted(action_ == 3 && assets_->IsDirty() ? "Discard unsaved scene / material edits and quit?" : "Discard unsaved scene changes?");
+            ImGui::TextWrapped("%s",assets_->IsDirty() ? "Save scene and staged material before continuing? Material save replaces its output file." : "Save scene changes before continuing?");
+            if (ImGui::Button("Save and continue"))
+            {
+                if (assets_->SaveConfirmed(status_))
+                {
+                    const int next=action_; action_=0;
+                    if (SaveScene()) ApplyAction(next); else if (sceneDialog_) resumeAction_=next;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            ImGui::SameLine();
             if (ImGui::Button("Discard"))
             {
                 const int action = action_;
                 action_ = 0;
+                if (assets_->IsDirty()) { assets_.reset(new Hell::AssetWorkspace(context_)); assets_->SetRoot(resourceRoot_); }
                 ApplyAction(action);
                 ImGui::CloseCurrentPopup();
             }
@@ -1043,6 +1235,7 @@ private:
             }
             ImGui::EndPopup();
         }
+        WorkspaceDialogs();
         if (smokeTest_ && ++frames_ >= 12)
         {
             std::puts("HELL_EDITOR_SMOKE_OK");
@@ -1143,6 +1336,7 @@ private:
     bool gizmoCancelled_ = false;
     bool gizmoSelfTest_ = false;
     bool assetSelfTest_ = false;
+    bool projectSelfTest_ = false;
     std::unique_ptr<Hell::AssetWorkspace> assets_;
     unsigned gizmoNode_ = 0;
     float moveSnap_ = 0.5f;
@@ -1154,6 +1348,12 @@ private:
     Camera* camera_ = nullptr;
     SharedPtr<Viewport> viewport_;
     SharedPtr<Texture2D> texture_;
+    Hell::ProjectInfo project_, pendingProject_;
+    Hell::WorkspaceSession session_;
+    String sessionPath_;
+    char sceneInput_[1024]={}, projectInput_[1024]={}, projectName_[129]="New project";
+    int sceneDialog_=0, projectDialog_=0, resumeAction_=0;
+    bool replaceScene_=false;
     String resourceRoot_;
     String assetFolder_;
     String selectedAsset_;
