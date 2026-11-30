@@ -1,66 +1,56 @@
-[AtomicLogo]: https://github.com/AtomicGameEngine/AtomicGameEngine/wiki/images/repo/Atomic-Game-Engine-512.png
-![alt text][AtomicLogo]
+# Hell Engine
 
-#### Please note that Atomic is no longer actively being developed or maintained. Issues will not be attended to, though PRs that fix build issues may be considered. The remainder of this README has been kept in place for future reference.
+A Linux-only C++ engine workspace: the Atomic/Urho3D engine core, a native Dear ImGui editor, and a separate scene player. No Chromium, Node.js, GTK editor, or .NET installation is required for the native build.
 
-Website: <a href="https://github.com/AtomicGameEngine/AtomicGameEngine" target="_blank">https://github.com/AtomicGameEngine/AtomicGameEngine</a>
+## Build and run
 
-#### Why Atomic?
+Requires a Linux desktop with working OpenGL, CMake **3.21+**, Ninja, and a C++ compiler. Development and graphical checks have been run on x86-64 Linux with GCC 14 and software OpenGL under Xvfb. Windows, macOS, mobile, and web builds are unsupported.
 
-The Atomic Game Engine is powerful native technology with a consistent API and tooling available in C++, C#, Typescript and JavaScript. The Atomic Editor is **installed in over 75 countries** and has hit “critical mass” with production in multiple industries.
+Debian/Ubuntu build dependencies:
 
-Atomic can also be used as a library in existing projects with a C++ SDK, C# NuGet, and JavaScript npm package in development.
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config \
+  libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxext-dev \
+  libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libasound2-dev
+```
 
-#### Atomic Technology
+From the repository root:
 
-- Consistent **2D/3D API** available in **JavaScript, TypeScript, C#, and C++**
-- Built-in Monaco JavaScript/TypeScript editor and support for **VSCode** and **Atom**
-- C# IDE integration with **Visual Studio**, **Xamarin Studio**, and **MonoDevelop**
-- **Android, iOS, Windows, macOS, Linux, and WebGL** platform deployment
-- High performance native C++ core with single command builds and absolute minimum dependencies
-- Node based scene graph with access to low level graphics API for custom rendering on D3D 9/11, OpenGL 2/3/ES2, and WebGL
-- Modular component system including C#, JavaScript, TypeScript, and C++ logic components with networking
-- Drag and drop standard 2D/3D format import, including Autodesk FBX, Collada, Blender, Spriter, Tiled, and more
-- Innovative preview mode runs in subprocess for editor stability, reduced memory fragmentation, and is the foundation for future previewing on device
-- Chromium WebView for E-Commerce payments, accessing Facebook social graph, video streaming, and many more use cases
-- Automated script binding generation of native C++ subsystems
-- Best in class third party integrations including Box2D/Bullet physics, Recast/Detour pathfinding, TurboBadger UI, CEF3, duktape VM, SDL2
-- Available as precompiled binaries or fork on GitHub under the permissive MIT license
-- **Backed by professionals with decades of experience in the technology and game industries**
+```sh
+cmake --preset linux-hell-editor
+cmake --build --preset linux-hell-editor
+ctest --preset linux-hell-editor
+./Run_HellEditor.sh
+```
 
----
+The editor target also builds `HellPlayer` and copies its runtime resources. The native presets do not need the example submodule. For a library/test-only build, use the `linux-native` presets.
 
-### Build Instructions
+## Workspace
 
-The Atomic Editor can be built for your platform using these <a href="https://github.com/AtomicGameEngine/AtomicGameEngine/wiki/Building-Atomic-from-Source" target="_blank">build instructions.</a>
+- Dockable hierarchy, viewport, inspector, assets, and scene-document panels; layouts persist between runs. **View → Reset workspace** restores the default layout.
+- Select nodes, edit transforms and supported component properties, add/remove components, duplicate nodes, and undo/redo edits.
+- In **Assets**, mount a project containing `Resources/`, or a resource directory directly. Browse XML scenes and assign compatible resources through the inspector. Restart to change resource roots.
+- **Play** opens a temporary snapshot, including unsaved edits, in another process. **Stop** or the player's **Escape** key closes it. Simulation changes are not written back to the editor.
+- Save/load uses engine XML scenes. Save before closing if you want to keep changes.
 
-#### Atomic Resources
+Controls: right mouse + **WASD/QE** to fly, wheel to dolly, **F** over the viewport to focus selection. **Ctrl+S** saves; **Ctrl+Z/Y** undoes/redoes; **Ctrl+D** duplicates; **Delete** removes the selected node.
 
-##### Community
+## Status
 
-<a href="https://discourse.atomicgameengine.com/">Discourse</a>  
-<a href="https://gitter.im/AtomicGameEngine/AtomicGameEngine/">Gitter Chat</a>
+This is an editor under development, not a complete game-authoring suite. Transform manipulation is currently through the inspector; draggable gizmos, importing, and game export are unfinished. Play runs native components only: JavaScript/C# gameplay and player audio are not enabled. Docking stays inside the main OS window.
 
-##### Documentation
+## Source layout
 
-<a href="https://github.com/AtomicGameEngine/AtomicGameEngine/wiki/">Wiki</a>  
+```text
+Source/Atomic/       Engine core and OpenGL renderer; existing API names retained
+Source/Editor/       Native workspace, theme, scene document, Play-session control
+Source/Player/       Standalone native scene player
+Source/ThirdParty/   Bundled dependencies and their licenses
+Resources/CoreData/ Engine runtime resources
+Resources/Editor/   Editor-only resources and font license
+Tests/              Core, editor-document, player, and process-lifecycle checks
+```
 
----
+Inherited asset-tooling and binding sources remain outside the default build for migration; they are not supported editor workflows. Vendored libraries retain their internal platform code. The supported application/build path is Linux/OpenGL only.
 
-#### Screenshots
-
-##### Atomic Examples
-[DevSnapshot]: https://github.com/AtomicGameEngine/AtomicGameEngine/wiki/images/repo/DevSnapshot2116.png
-![alt text][DevSnapshot]
-
-##### Atomic on Mobile
-[ToonTown]: https://github.com/AtomicGameEngine/AtomicGameEngine/wiki/images/repo/ToonTownTouchUpdate.gif
-![alt text][ToonTown]
-
-##### Atomic Build Settings
-[AndroidBuildSettings]: https://github.com/AtomicGameEngine/AtomicGameEngine/wiki/images/repo/AndroidBuildSettings.png
-![alt text][AndroidBuildSettings]
-
-#### Atomic History
-
-THUNDERBEAST GAMES began developing the Atomic Game Engine on November 12th, 2014 by forking Urho3D.  It was released under the permissive MIT license during GDC 2016.  Atomic is now being used in production environments, <a href="https://github.com/AtomicGameEngine/AtomicGameEngine/graphs/contributors" target="_blank">has 27 contributors</a>, and runs on Windows, macOS, Android, iOS, Linux, and WebGL!
+MIT-licensed; see [LICENSE.md](LICENSE.md). Upstream attribution and third-party licenses are retained.

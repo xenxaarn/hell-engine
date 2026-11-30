@@ -27,12 +27,8 @@
 #include "IPCMessage.h"
 
 
-#ifdef ATOMIC_PLATFORM_WINDOWS
-#include "IPCWindows.h"
-#else
 #include "IPCUnix.h"
 #include <unistd.h>
-#endif
 
 namespace Atomic
 {

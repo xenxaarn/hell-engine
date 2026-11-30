@@ -36,11 +36,6 @@ extern "C"
 // Need read/close for inotify
 #include "unistd.h"
 }
-#elif defined(__APPLE__) && !defined(IOS) && !defined(TVOS)
-extern "C"
-{
-#include "../IO/MacFileWatcher.h"
-}
 #endif
 
 namespace Atomic

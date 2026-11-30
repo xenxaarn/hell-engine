@@ -1,12 +1,27 @@
 
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.21)
 
 if (CMAKE_VERSION VERSION_GREATER_EQUAL "4.0" AND
     NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
     set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 endif ()
 
+if (NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" OR
+    (DEFINED CMAKE_SYSTEM_NAME AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux") OR
+    ANDROID OR IOS OR WEB)
+    message(FATAL_ERROR "Hell Engine supports desktop Linux with OpenGL only.")
+endif ()
+
 project(Atomic LANGUAGES C CXX)
+
+option(HELL_NATIVE_EDITOR "Build the native ImGui editor and player" ON)
+option(HELL_BUILD_ASSET_TOOLS "Build the inherited asset tooling libraries" OFF)
+foreach (removed_feature ATOMIC_EDITOR ATOMIC_WEBVIEW ATOMIC_JAVASCRIPT ATOMIC_DOTNET ATOMIC_CPLUSPLUS_EXAMPLES ATOMIC_D3D9 ATOMIC_D3D11)
+    if (${removed_feature})
+        message(FATAL_ERROR "${removed_feature} is not supported by the Linux native build.")
+    endif ()
+    set(${removed_feature} OFF CACHE BOOL "Unsupported legacy feature" FORCE)
+endforeach ()
 
 set(ATOMIC_SOURCE_DIR ${Atomic_SOURCE_DIR})
 set(CMAKE_MODULE_PATH ${ATOMIC_SOURCE_DIR}/Build/CMake/Modules)
@@ -44,47 +59,20 @@ if (CLDOC)
     add_custom_target(docs DEPENDS AtomicEngineDocs)
 endif ()
 
-if (ATOMIC_WEBVIEW)
-
-    if (APPLE)
-        if (POLICY CMP0037)
-            # new cmake doesn't like creating framework whose name has spaces
-            # which CEF3 scripts (including shell) currently require on OSX
-            cmake_policy(SET CMP0037 OLD)
-        endif ()
-        set(CEF_ROOT "${ATOMIC_SOURCE_DIR}/Submodules/CEF/MacOSX")
-    elseif (WIN32)
-        if (ATOMIC_PROJECT_ARCH STREQUAL "x86")
-        else ()
-            set(CEF_ROOT "${ATOMIC_SOURCE_DIR}/Submodules/CEF/Windows/64bit")
-        endif ()
-    else ()
-        set(CEF_ROOT "${ATOMIC_SOURCE_DIR}/Submodules/CEF/Linux")
-    endif ()
-
-    set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CEF_ROOT}/cmake")
-    find_package(CEF REQUIRED)
-    include_directories(${CEF_ROOT})
-
-    add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
-endif ()
-
 add_subdirectory(Source)
-
-if (ATOMIC_DESKTOP AND ATOMIC_DEV_BUILD)
-    if (NOT DEFINED ATOMIC_CPLUSPLUS_EXAMPLES)
-        set(ATOMIC_CPLUSPLUS_EXAMPLES 1)
-    endif ()
-    if (ATOMIC_CPLUSPLUS_EXAMPLES)
-        initialize_submodule(${ATOMIC_SOURCE_DIR}/Submodules/AtomicExamples ATOMIC_CPLUSPLUS_EXAMPLES)
-        if (ATOMIC_CPLUSPLUS_EXAMPLES)
-            add_subdirectory(Submodules/AtomicExamples/FeatureExamples/CPlusPlus)
-        endif ()
-    endif ()
-endif ()
 
 option(ATOMIC_BUILD_TESTS "Build native engine smoke tests" OFF)
 if (ATOMIC_BUILD_TESTS)
     enable_testing()
     add_subdirectory(Tests)
+endif ()
+
+if (HELL_NATIVE_EDITOR)
+    add_custom_target(HellResources
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${ATOMIC_SOURCE_DIR}/Resources/CoreData" "${CMAKE_BINARY_DIR}/bin/Resources/CoreData"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${ATOMIC_SOURCE_DIR}/Resources/Editor" "${CMAKE_BINARY_DIR}/bin/Resources/Editor")
+    add_subdirectory(Source/Player)
+    add_subdirectory(Source/Editor)
 endif ()

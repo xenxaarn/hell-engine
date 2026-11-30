@@ -1,0 +1,18 @@
+add_executable(HellEditor Editor.cpp EditorTheme.cpp PlaySession.cpp)
+target_link_libraries(HellEditor PRIVATE Atomic)
+set_target_properties(HellEditor PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_dependencies(HellEditor HellResources HellPlayer)
+if (ATOMIC_BUILD_TESTS)
+    add_test(NAME HellEditor.SceneDocument COMMAND HellEditor --self-test)
+    add_executable(HellEditorPlayTests "${ATOMIC_SOURCE_DIR}/Tests/Editor/PlaySessionTests.cpp" PlaySession.cpp)
+    target_include_directories(HellEditorPlayTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_features(HellEditorPlayTests PRIVATE cxx_std_11)
+    add_dependencies(HellEditor HellEditorPlayTests)
+    add_test(NAME HellEditor.PlaySession COMMAND HellEditorPlayTests)
+    add_test(NAME HellPlayer.SceneLoad COMMAND HellPlayer
+        --scene "${ATOMIC_SOURCE_DIR}/Tests/Editor/PlayerScene.xml" --headless-check)
+    add_test(NAME HellPlayer.InvalidScene COMMAND HellPlayer
+        --scene "${ATOMIC_SOURCE_DIR}/Tests/Editor/InvalidScene.xml" --headless-check)
+    set_tests_properties(HellPlayer.InvalidScene PROPERTIES WILL_FAIL TRUE)
+    set_tests_properties(HellEditor.PlaySession HellPlayer.SceneLoad HellPlayer.InvalidScene PROPERTIES TIMEOUT 20)
+endif ()

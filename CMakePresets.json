@@ -1,10 +1,14 @@
 {
   "version": 3,
-  "cmakeMinimumRequired": {"major": 3, "minor": 21, "patch": 0},
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "linux-native",
-      "displayName": "Linux native engine (no legacy editor or bindings)",
+      "displayName": "Linux engine core and tests",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
@@ -16,10 +20,55 @@
         "ATOMIC_DOTNET": "OFF",
         "ATOMIC_CPLUSPLUS_EXAMPLES": "OFF",
         "ATOMIC_PROFILING": "OFF",
-        "ATOMIC_BUILD_TESTS": "ON"
+        "ATOMIC_BUILD_TESTS": "ON",
+        "HELL_NATIVE_EDITOR": "OFF"
+      }
+    },
+    {
+      "name": "linux-hell-editor",
+      "displayName": "Linux native editor and player",
+      "inherits": "linux-native",
+      "cacheVariables": {
+        "HELL_NATIVE_EDITOR": "ON"
       }
     }
   ],
-  "buildPresets": [{"name": "linux-native", "configurePreset": "linux-native", "targets": ["AtomicCoreTests"], "jobs": 2}],
-  "testPresets": [{"name": "linux-native", "configurePreset": "linux-native", "output": {"outputOnFailure": true}}]
+  "buildPresets": [
+    {
+      "name": "linux-native",
+      "configurePreset": "linux-native",
+      "targets": [
+        "AtomicCoreTests"
+      ],
+      "jobs": 2
+    },
+    {
+      "name": "linux-hell-editor",
+      "configurePreset": "linux-hell-editor",
+      "targets": [
+        "HellEditor",
+        "AtomicCoreTests"
+      ],
+      "jobs": 4
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-native",
+      "configurePreset": "linux-native",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-hell-editor",
+      "configurePreset": "linux-hell-editor",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
+  ]
 }

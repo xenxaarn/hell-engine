@@ -106,7 +106,7 @@ void DebugHud::RecalculateWindowPositions()
 }
 
 void DebugHud::SetProfilerMode(DebugHudProfileMode mode)
-{ 
+{
     profilerMode_ = mode;
 }
 
@@ -220,7 +220,8 @@ void DebugHud::RenderUi(StringHash eventType, VariantMap& eventData)
     if (mode_ & DEBUGHUD_SHOW_MODE)
     {
         ImGui::SetNextWindowPos(ImVec2(posMode_.x_, posMode_.y_));
-        if (ImGui::Begin("DebugHud mode", 0, ImVec2(1024, 30), 0, backgroundTextWindowFlags))
+        ImGui::SetNextWindowSize(ImVec2(1024, 30));
+        if (ImGui::Begin("DebugHud mode", nullptr, backgroundTextWindowFlags))
         {
             ImGui::Text("Tex:%s Mat:%s Spec:%s Shadows:%s Size:%i Quality:%s Occlusion:%s Instancing:%s API:%s",
                         qualityTexts[renderer->GetTextureQuality()],
@@ -265,8 +266,7 @@ void DebugHud::RenderUi(StringHash eventType, VariantMap& eventData)
         unsigned editorPrimitives = graphics->GetNumPrimitives() - renderer->GetNumPrimitives();
 
         ImGui::SetNextWindowPos(ImVec2(posStats_.x_, posStats_.y_));
-        if (ImGui::Begin("DebugHud Stats", 0, ImVec2(0, 0), 0,
-                         backgroundTextWindowFlags))
+        if (ImGui::Begin("DebugHud Stats", nullptr, backgroundTextWindowFlags))
         {
             ImGui::Text("FPS %d", fps_);
             if (singlePassPrimitives)
@@ -293,7 +293,7 @@ void DebugHud::RenderUi(StringHash eventType, VariantMap& eventData)
     {
         ImGui::SetNextWindowPos(ImVec2(posProfiler_.x_, posProfiler_.y_));
         ImGui::SetNextWindowSize(ImVec2(sizeProfiler_.x_, sizeProfiler_.y_));
-        if (ImGui::Begin("DebugHud Metrics", 0, ImVec2(0, 0), 0, backgroundTextWindowFlags))
+        if (ImGui::Begin("DebugHud Metrics", nullptr, backgroundTextWindowFlags))
         {
             if (profilerTimer_.GetMSec(false) >= profilerInterval_)
             {

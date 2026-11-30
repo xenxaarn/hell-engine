@@ -1,16 +1,9 @@
 var os = require('os');
 
-if (os.platform() == "win32") {
-  module.exports = require("./HostWindows");
-  require("./BuildWindows");
-  require("./CMakeWindows");
-} else if (os.platform() == "darwin") {
-  module.exports = require("./HostMac");
-  require("./BuildMac");
-} else if (os.platform() == "linux") {
-  module.exports = require("./HostLinux");
-  require("./BuildLinux");
+if (os.platform() != "linux") {
+  throw new Error("Only desktop Linux is supported.");
 }
+module.exports = require("./HostLinux");
 
 require("./BuildCommon");
 require("./BuildAndroid");

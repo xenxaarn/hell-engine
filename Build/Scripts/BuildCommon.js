@@ -148,8 +148,6 @@ namespace('build', function() {
         var modules = host.getScriptModules();
         var bindCmd = host.atomicTool + " bind \"" + atomicRoot + "\" ";
         var node = host.node;
-        var tsc = "./Build/node_modules/typescript/lib/tsc";
-        var tslint = "./Build/node_modules/tslint/lib/tslint-cli";
         var dtsGenerator = "./Build/node_modules/dts-generator/bin/dts-generator";
 
         var cmds = [];
@@ -157,49 +155,12 @@ namespace('build', function() {
             cmds.push(bindCmd + "Script/Packages/" + pkgName + "/");
         }
 
-        if (node) {
-            // compile
-            cmds.push(node + " " + tsc + " -p ./Script");
-            cmds.push(node + " " + tsc + " -p ./Script/AtomicWebViewEditor");
-
-            // generate combined atomic.d.ts
-            cmds.push(node + " " + dtsGenerator + " --name Atomic --project ./Script/TypeScript --out ./Script/TypeScript/dist/Atomic.d.ts");
-
-            var lintTask = jake.Task['build:lint_typescript'];
-
-            lintTask.addListener('complete', function () {
-
-                console.log("\n\nLint: Typescript linting complete.\n\n");
-
-                jake.exec(cmds, { printStdout : true, printStderr: true }, function() {
-
-                    // copy some external dependencies into the editor modules directory
-                    var editorModulesDir = "./Artifacts/Build/Resources/EditorData/AtomicEditor/EditorScripts/AtomicEditor/modules";
-                    var webeditorModulesDir = "./Data/AtomicEditor/CodeEditor/source/editorCore/modules";
-                    var nodeModulesDir = "./Build/node_modules";
-                    fs.mkdirsSync(editorModulesDir);
-                    // TypeScript
-                    fs.copySync(nodeModulesDir + "/typescript/lib/typescript.js", webeditorModulesDir + "/typescript.js")
-
-                    // copy lib.core.d.ts into the tool data directory
-                    fs.mkdirsSync("./Artifacts/Build/Resources/EditorData/AtomicEditor/EditorScripts/AtomicEditor/TypeScriptSupport");
-                    fs.copySync("./Build/node_modules/typescript/lib/lib.es5.d.ts","./Data/AtomicEditor/TypeScriptSupport/lib.es5.d.ts");
-
-                    // copy the combined Atomic.d.ts to the tool data directory
-                    fs.copySync("./Script/TypeScript/dist/Atomic.d.ts","./Data/AtomicEditor/TypeScriptSupport/Atomic.d.ts")
-
-                    complete();
-
-                }, {
-                    printStdout: true
-                });
-            });
-
-            lintTask.invoke("{./Script/AtomicEditor/**/*.ts,./Script/AtomicWebViewEditor/**/*.ts}", false);
-
-        } else {
+        if (!node)
             throw new Error("Node not configured for this platform: " + os.platform());
-        }
+        cmds.push(node + " " + dtsGenerator + " --name Atomic --project ./Script/TypeScript --out ./Script/TypeScript/dist/Atomic.d.ts");
+        jake.exec(cmds, { printStdout: true, printStderr: true }, function() {
+            complete();
+        });
 
 
     });

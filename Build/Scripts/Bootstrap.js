@@ -28,27 +28,8 @@ if (!fs.existsSync(atomicRoot + ".git")) {
 
 function printHelp() {
 
-    console.log("\nAtomic Editor Build Script");
-    console.log("--------------------------");
-    console.log("--help          : This help text");
-    console.log("--with-android  : Build with Android platform support");
-    console.log("--with-ios      : Build with iOS platform support");
-    console.log("--with-web      : Build with Web platform support");
-    console.log("--debug         : Build debug version of the editor and associated platform runtimes");
-    console.log("--noclean       : Do not clean before building, useful during development");
-    console.log("--nonet         : Build without AtomicNET C# scripting support");
-    console.log("--with-docs     : Build and install API documents into the editor (requires npm on path)");
-    console.log("--noexamples    : Don't include examples with editor");
-    console.log("--task=name     : Build the specified task (for development)");
-    console.log("--package       : packages the editor to Artifacts/Dist");
-    if (os.platform() == "win32") {
-      console.log("--vs2015        : Build with VS2015");
-      console.log("--vs2017        : Build with VS2017");
-      console.log("--opengl        : Enable OpenGL renderer");
-      console.log("--d3d9          : Enable DirectX 9 renderer");
-    }
-
-    console.log("--------------------------")
+    console.log("Legacy runtime/tool tasks: --task=name");
+    console.log("Native editor: cmake --preset linux-hell-editor && cmake --build --preset linux-hell-editor");
 
     process.exit(0);
 }
@@ -75,68 +56,7 @@ if (config["task"]) {
     task.invoke();
 }
 
-// Atomic Editor Build
 if (cmd == "buildeditor") {
-
-    console.log("\n\nBuilding Atomic Editor, this process will take a few minutes\n");
-
-    var buildTask = jake.Task['build:atomiceditor'];
-
-    if (config["with-android"]) {
-
-        if (!process.env.ANDROID_NDK) {
-            console.log("\nANDROID_NDK environment variable not set, exiting\n");
-            process.exit(1);
-        }
-    }
-
-    if (config["with-web"]) {
-
-        if (!process.env.EMSCRIPTEN) {
-            console.log("\nEMSCRIPTEN environment variable not set, consider running 'source /Path/To/emsdk_env.sh', exiting\n");
-            process.exit(1);
-        }
-    }
-
-    if (config["with-ios"]) {
-
-        if (os.platform() != "darwin") {
-            console.log("\niOS platform requires macOS, exiting\n");
-            process.exit(1);
-        }
-    }
-
-    if (config["d3d9"] && config["opengl"]) {
-
-        if (os.platform() == "win32") {
-            console.log("\nBoth DirectX 9 and OpenGL flags specified. Please choose only one at a time.\nExiting...\n");
-            process.exit(1);
-        }
-    }
-
-    if (config["d3d9"]) {
-
-        if (os.platform() != "win32") {
-            console.log("\nDirectX 9 build requires Windows, exiting\n");
-            process.exit(1);
-        }
-        else {
-            console.log("\nDirectX 9 build selected.\n");
-        }
-    }
-
-
-    if (config["opengl"]) {
-
-        if (os.platform() != "win32") {
-            console.log("\nOpenGL flag ignored, OpenGL is default on non-Windows platforms anyway.\nContinuing...\n");
-        }
-        else {
-            console.log("\nOpenGL build selected.\n");
-        }
-    }
-
-
-    buildTask.invoke();
-
+    console.error("The legacy editor was removed. Run cmake --preset linux-hell-editor and cmake --build --preset linux-hell-editor.");
+    process.exit(1);
 }

@@ -20,6 +20,7 @@
 // THE SOFTWARE.
 //
 #pragma once
+#include <vector>
 
 
 #include "../../Core/Object.h"
@@ -75,6 +76,7 @@ public:
 
 protected:
     float uiScale_ = 1.f;
+    std::vector<std::vector<ImWchar>> fontRanges_;
     Atomic::Matrix4 projection_;
     Atomic::VertexBuffer vertexBuffer_;
     Atomic::IndexBuffer indexBuffer_;

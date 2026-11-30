@@ -1,16 +1,11 @@
-
-container=54d1599a0461
-
-all: osx linux
-
-prepare:
-	mkdir -p /tmp/AtomicGameEngine-build
-
-osx: prepare
-	docker run -it --rm -v $(shell pwd):/workdir -v /tmp/AtomicGameEngine-build:/tmp/AtomicGameEngine-build -e CROSS_TRIPLE=osx   $(container) ./.crosscompile.sh
-
-linux: prepare
-	docker run -it --rm -v $(shell pwd):/workdir -v /tmp/AtomicGameEngine-build:/tmp/AtomicGameEngine-build -e CROSS_TRIPLE=linux $(container) ./.crosscompile.sh
-
+.PHONY: all configure test run clean
+all: configure
+	cmake --build --preset linux-hell-editor
+configure:
+	cmake --preset linux-hell-editor
+test: all
+	ctest --preset linux-hell-editor
+run: all
+	./Run_HellEditor.sh
 clean:
-	rm -rf /tmp/AtomicGameEngine-build
+	cmake --build --preset linux-hell-editor --target clean

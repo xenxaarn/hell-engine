@@ -26,3 +26,6 @@ Script/Haxe/*
 
 /out/
 /.compat/
+
+/Submodules/CEF/
+/Data/AtomicEditor/CodeEditor/
