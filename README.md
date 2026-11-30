@@ -27,12 +27,14 @@ The editor target also builds `HellPlayer` and copies its runtime resources. The
 
 ## Workspace
 
-- Dockable hierarchy, viewport, inspector, assets, and scene-document panels; layouts persist between runs. **View → Reset workspace** restores the default layout.
+- Unreal-inspired docked viewport, Outliner, Details, Content Browser, Console, and scene panels with neutral gray surfaces and ImGui blue accents; layouts persist between runs. **View → Reset workspace** restores the default layout.
 - Move, rotate, and scale viewport gizmos with local/world translation and rotation; scale handles use local axes. Toggle snapping and configure increments in the viewport toolbar. Each drag is one undo action; Escape or loss of application focus cancels it.
-- Select nodes, edit transforms and supported component properties, add/remove components, duplicate nodes, and undo/redo edits.
-- In **Assets**, mount a project containing `Resources/`, or a resource directory directly. Browse XML scenes and assign compatible resources through the inspector. Use **Project → Open** to switch project resource roots without restarting.
+- Select nodes, edit transforms and supported component properties, add/remove registered components through a searchable picker, duplicate nodes, and undo/redo edits. Outliner context menus provide Focus/Duplicate/Delete; drag nodes onto another node or World to reparent while preserving world TRS. Mirrored/singular source or destination ancestry is rejected. Colored XYZ buttons reset individual transform axes; right-click Transform to reset the full transform.
+- In **Content Browser**, mount a project containing `Resources/`, or a resource directory directly. Browse XML scenes and assign compatible resources through the inspector. Use **Project → Open** to switch project resource roots without restarting.
 - **Play** opens a temporary snapshot, including unsaved edits, in another process. **Stop** or the player's **Escape** key closes it. Simulation changes are not written back to the editor.
 - **Scene → Open / Save / Save As** uses engine XML scenes; Ctrl+O, Ctrl+S and Ctrl+Shift+S are supported. New scenes are untitled until saved. Scene/project changes and quitting offer Save / Discard / Cancel for unsaved scene or material edits.
+
+The viewport toolbar connects Lit/Wireframe/Points, orthographic projection, preview shadows and frame statistics to the core camera/renderer. Orthographic wheel input zooms the camera. These preview settings do not edit the saved scene. **Console** shows bounded editor-engine logs with severity/search filters and copy/clear actions; it is not a scripting terminal or a capture of the separate player process. Structured inspector attributes remain read-only; scalar, vector, rectangle, color, enum and resource attributes are editable where the core marks them editable.
 
 Viewport tools: **Q** select, **W** move, **E** rotate, **R** scale, **X** local/world. These shortcuts apply over the viewport when not typing or flying.
 
@@ -46,7 +48,7 @@ After saving a scene, **Project → Set current scene as startup** records its r
 
 ## Assets and materials
 
-Mount a project resource folder in **Assets**. Select textures, native `.mdl` models or material XML to preview them in **Asset details**. Model/material previews support right-drag orbit and wheel zoom. **Add model to scene** is undoable.
+Mount a project resource folder in **Content Browser**. Select textures, native `.mdl` models or material XML to preview them in the **Asset details** tab beside Details. Model/material previews support right-drag orbit and wheel zoom. **Add model to scene** is undoable. Drag a model tile into the viewport to place its pivot at the raycast hit point (or ground-plane/fallback point); drag compatible resource tiles onto Details resource fields to assign them.
 
 **Import model…** reads a static OBJ and creates a native `.mdl` plus `.mdl.import.xml` settings sidecar inside the mounted root. It supports positions, normals, UVs, negative indices and convex planar polygons. Scale, Z reflection, UV-V flip and flat-normal regeneration are configurable. Select the sidecar and choose **Load import settings** to reuse them with a **new output name**; existing models are never overwritten.
 

@@ -99,7 +99,7 @@ void AssetWorkspace::DrawPreview()
         if (ImGui::IsMouseDown(1)) { previewYaw_+=io.MouseDelta.x*0.5f; previewPitch_=Clamp(previewPitch_+io.MouseDelta.y*0.5f,-89.0f,89.0f); }
         previewDistance_=Clamp(previewDistance_*(1-io.MouseWheel*0.1f),0.005f,1e7f);
     }
-    ImGui::TextDisabled("RMB orbit / wheel zoom");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Right-drag to orbit. Scroll to zoom.");
 }
 bool AssetWorkspace::Save(String& status, bool replace)
 {
@@ -138,7 +138,7 @@ void AssetWorkspace::Draw(SceneDocument& document, String& status)
         ImGui::SameLine(); if (ImGui::Button("Keep editing")) { pending_.Clear(); newPending_=false; }
         if (proceed) { String next=pending_; const bool makeNew=newPending_; pending_.Clear(); newPending_=false; materialDirty_=false; if (makeNew) NewMaterial(status); else Activate(next,status); }
     }
-    if (root_.Empty()) { ImGui::TextWrapped("Mount a Resources folder in Assets to preview, import or edit project assets."); ImGui::End(); return; }
+    if (root_.Empty()) { ImGui::TextDisabled("No asset selected"); ImGui::End(); return; }
     if (importer_) { DrawImporter(status); ImGui::End(); return; }
     ImGui::TextUnformatted(selected_.Empty() ? (material_ ? "New material" : "Select a project asset") : selected_.CString());
     if (materialDirty_) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1,.75f,.3f,1),"Unsaved asset"); }
@@ -152,9 +152,7 @@ void AssetWorkspace::Draw(SceneDocument& document, String& status)
         ImGui::TextWrapped("Bounds: %s",model_->GetBoundingBox().Size().ToString().CString());
         if (ImGui::Button("Add model to scene"))
         {
-            document.FinishEdit(); document.BeginEdit(); auto* node=document.GetScene()->CreateChild(GetFileName(selected_));
-            auto* object=node->CreateComponent<StaticModel>(); object->SetModel(model_); object->SetMaterial(context_->GetSubsystem<ResourceCache>()->GetResource<Material>("Materials/DefaultGrey.xml"));
-            const unsigned id=node->GetID(); document.FinishEdit(); document.Select(id); status="Model added. Ctrl+Z to undo.";
+            status=document.AddModel(selected_) ? "Model added." : "Model could not be loaded.";
         }
     }
     else if (material_)
@@ -200,7 +198,7 @@ void AssetWorkspace::Draw(SceneDocument& document, String& status)
         }
         ImGui::TextDisabled("Output material resource");
         ImGui::SetNextItemWidth(-1); ImGui::InputText("##MaterialOutput",materialOutput_,sizeof(materialOutput_));
-        ImGui::TextDisabled("Edits are staged; scenes update only after Save.");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Edits are staged until saved.");
     }
     else if (selected_.EndsWith(".mdl.import.xml"))
     {
@@ -212,7 +210,7 @@ void AssetWorkspace::Draw(SceneDocument& document, String& status)
             else status=error.c_str();
         }
     }
-    else if (!image_) ImGui::TextWrapped("Select a model (.mdl), material XML or texture for preview. Other XML files are not treated as materials.");
+    else if (!image_) ImGui::TextDisabled("No preview available");
     if (split) ImGui::EndChild();
     ImGui::End();
 }

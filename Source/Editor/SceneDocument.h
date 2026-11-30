@@ -15,6 +15,8 @@
 #include <vector>
 #include "AssetPipeline.h"
 #include <sys/stat.h>
+#include <Atomic/Graphics/StaticModel.h>
+#include <cmath>
 
 namespace Hell
 {
@@ -145,13 +147,14 @@ public:
         return restored;
     }
 
-    Node* AddNode(bool cube)
+    Node* AddNode(bool cube, const String& componentType=String::EMPTY)
     {
         FinishEdit();
         BeginEdit();
-        Node* node = scene_->CreateChild(cube ? "Cube" : "Node");
-        if (cube)
-            AddBoxGeometry(node, context_->GetSubsystem<ResourceCache>());
+        Node* node = scene_->CreateChild(cube ? "Cube" : componentType.Empty() ? "Node" : componentType);
+        if (cube) AddBoxGeometry(node, context_->GetSubsystem<ResourceCache>());
+        if (!componentType.Empty() && !node->CreateComponent(StringHash(componentType)))
+        { CancelEdit(); error_="Component is not registered in this build."; return nullptr; }
         selection_ = node->GetID();
         FinishEdit();
         return node;
@@ -172,6 +175,36 @@ public:
         }
         FinishEdit();
         return copy;
+    }
+
+    bool Reparent(unsigned childID,unsigned parentID)
+    {
+        Node* child=scene_->GetNode(childID); Node* parent=scene_->GetNode(parentID);
+        if (!child || !parent || child==scene_ || child==parent || child->GetParent()==parent) return false;
+        for (Node* ancestor=parent;ancestor;ancestor=ancestor->GetParent()) if (ancestor==child) return false;
+        for (Node* node:{child,parent})
+            for (Node* ancestor=node;ancestor;ancestor=ancestor->GetParent())
+            {
+                const Vector3 scale=ancestor->GetScale();
+                if (!std::isfinite(scale.x_) || !std::isfinite(scale.y_) || !std::isfinite(scale.z_) ||
+                    scale.x_<=0.00001f || scale.y_<=0.00001f || scale.z_<=0.00001f) return false;
+            }
+        FinishEdit(); BeginEdit();
+        const Vector3 position=child->GetWorldPosition(),scale=child->GetWorldScale();
+        const Quaternion rotation=child->GetWorldRotation();
+        child->SetParent(parent); child->SetWorldTransform(position,rotation,scale);
+        selection_=childID; FinishEdit(); return true;
+    }
+
+    Node* AddModel(const String& resource,const Vector3& position=Vector3::ZERO)
+    {
+        Model* model=context_->GetSubsystem<ResourceCache>()->GetResource<Model>(resource);
+        if (!model) return nullptr;
+        FinishEdit(); BeginEdit();
+        Node* node=scene_->CreateChild(GetFileName(resource)); node->SetPosition(position);
+        auto* object=node->CreateComponent<StaticModel>(); object->SetModel(model);
+        object->SetMaterial(context_->GetSubsystem<ResourceCache>()->GetResource<Material>("Materials/DefaultGrey.xml"));
+        selection_=node->GetID(); FinishEdit(); return node;
     }
 
     Component* AddComponent(const String& type)

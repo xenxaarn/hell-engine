@@ -23,6 +23,8 @@
 #include <Atomic/Graphics/Viewport.h>
 #include <Atomic/Graphics/Zone.h>
 #include <Atomic/IO/File.h>
+#include <Atomic/IO/IOEvents.h>
+#include <Atomic/IO/Log.h>
 #include <Atomic/IO/FileSystem.h>
 #include <Atomic/IO/VectorBuffer.h>
 #include <Atomic/Resource/ResourceCache.h>
@@ -44,6 +46,7 @@
 #include "AssetWorkspace.h"
 #include "ProjectWorkspace.h"
 #include "ProjectTests.h"
+#include "AuthoringTests.h"
 #include <ImGuizmo.h>
 #include <imgui_internal.h>
 
@@ -76,7 +79,8 @@ public:
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         for (const String& arg : GetArguments())
         {
-            selfTest_ |= arg == "--self-test" || arg == "--gizmo-self-test" || arg == "--asset-self-test" || arg == "--project-self-test";
+            selfTest_ |= arg == "--self-test" || arg == "--gizmo-self-test" || arg == "--asset-self-test" || arg == "--project-self-test" || arg == "--authoring-self-test";
+            authoringSelfTest_ |= arg == "--authoring-self-test";
             projectSelfTest_ |= arg == "--project-self-test";
             assetSelfTest_ |= arg == "--asset-self-test";
             gizmoSelfTest_ |= arg == "--gizmo-self-test";
@@ -94,7 +98,7 @@ public:
         engineParameters_[EP_RESOURCE_PREFIX_PATHS] = "";
         engineParameters_[EP_RESOURCE_PATHS] = GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/CoreData;" + GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/Editor";
         std::snprintf(path_, sizeof(path_), "%sScene.xml", preferences.CString());
-        iniPath_ = preferences + "workspace-v09.ini";
+        iniPath_ = preferences + "workspace-v091.ini";
         sessionPath_ = preferences + "session-v09.xml";
         path_[0]=0;
     }
@@ -104,7 +108,8 @@ public:
         document_.reset(new SceneDocument(context_));
         if (selfTest_)
         {
-            if (projectSelfTest_) { exitCode_=RunProjectChecks(context_); engine_->Exit(); }
+            if (authoringSelfTest_) { exitCode_=RunAuthoringChecks(context_); engine_->Exit(); }
+            else if (projectSelfTest_) { exitCode_=RunProjectChecks(context_); engine_->Exit(); }
             else if (assetSelfTest_) RunAssetTests();
             else if (gizmoSelfTest_) RunGizmoTests();
             else RunTests();
@@ -126,7 +131,8 @@ public:
         ResizeViewport(800, 600);
         SubscribeToEvent(E_SYSTEMUIFRAME, ATOMIC_HANDLER(HellEditor, Draw));
         SubscribeToEvent(E_BEGINFRAME, ATOMIC_HANDLER(HellEditor, FrameStart));
-        status_ = "Ready. Open Assets to connect a resource folder, or start editing the scene.";
+        status_ = "Ready";
+        SubscribeToEvent(E_LOGMESSAGE,ATOMIC_HANDLER(HellEditor,HandleLog));
         if (session_.Load(context_,sessionPath_))
         {
             const String lastProject=session_.project, lastScene=session_.scene;
@@ -159,6 +165,7 @@ public:
 private:
     void ResetCamera()
     {
+        camera_->SetOrthographic(false); camera_->SetFillMode(FILL_SOLID); viewMode_=0;
         cameraNode_->SetPosition(Vector3(7, 5, -9));
         cameraNode_->LookAt(Vector3::ZERO);
         yaw_ = cameraNode_->GetRotation().YawAngle();
@@ -374,6 +381,84 @@ private:
         }
     }
 
+    void HandleLog(StringHash,VariantMap& data)
+    {
+        const String message=data[LogMessage::P_MESSAGE].GetString();
+        if (message.Trimmed().EndsWith("Saving scene to")) return;
+        console_.push_back({message.Substring(0,4096),data[LogMessage::P_LEVEL].GetInt()});
+        if (console_.size()>500) console_.erase(console_.begin());
+    }
+
+    void DrawConsole()
+    {
+        if (!ImGui::Begin("Console")) { ImGui::End(); return; }
+        if (ImGui::Button("Clear")) console_.clear();
+        ImGui::SameLine(); ImGui::SetNextItemWidth(105);
+        const char* levels[]={"All","Warnings","Errors"}; ImGui::Combo("##Level",&logLevel_,levels,3);
+        ImGui::SameLine(); ImGui::Checkbox("Follow",&logFollow_);
+        ImGui::SameLine(); ImGui::SetNextItemWidth(-1); ImGui::InputTextWithHint("##LogFilter","Search output",logSearch_,sizeof(logSearch_));
+        ImGui::BeginChild("Log lines",ImVec2(0,0),false,ImGuiWindowFlags_HorizontalScrollbar);
+        const bool atEnd=ImGui::GetScrollY()>=ImGui::GetScrollMaxY()-4;
+        for (unsigned index=0;index<console_.size();++index)
+        {
+            const auto& line=console_[index];
+            if ((logLevel_==1 && line.level<LOG_WARNING) || (logLevel_==2 && line.level<LOG_ERROR) || (logSearch_[0] && !line.text.Contains(logSearch_,false))) continue;
+            const ImVec4 color=line.level>=LOG_ERROR ? ImVec4(1,.4f,.4f,1) : line.level==LOG_WARNING ? ImVec4(1,.75f,.3f,1) : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            ImGui::PushStyleColor(ImGuiCol_Text,color); ImGui::TextUnformatted(line.text.CString()); ImGui::PopStyleColor();
+            ImGui::PushID(static_cast<int>(index));
+            if (ImGui::BeginPopupContextItem("Log entry")) { if (ImGui::MenuItem("Copy")) ImGui::SetClipboardText(line.text.CString()); ImGui::EndPopup(); }
+            ImGui::PopID();
+        }
+        if (logFollow_ && atEnd) ImGui::SetScrollHereY(1);
+        ImGui::EndChild(); ImGui::End();
+    }
+
+    void CreateMenu()
+    {
+        if (ImGui::MenuItem("Empty object")) { document_->AddNode(false); focusDetails_=true; }
+        if (ImGui::MenuItem("Cube")) { document_->AddNode(true); focusDetails_=true; }
+        const char* types[]={"Light","Camera","StaticModel","ParticleEmitter","RigidBody","PhysicsWorld","Zone"};
+        for (const char* type:types) if (ImGui::MenuItem(type))
+        {
+            if (!document_->AddNode(false,type)) status_=document_->Error(); else focusDetails_=true;
+        }
+    }
+
+    void NodeDropTarget(Node* parent)
+    {
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* payload=ImGui::AcceptDragDropPayload("HELL_NODE"))
+                if (payload->DataSize==sizeof(unsigned)) { reparentNode_=*static_cast<const unsigned*>(payload->Data); reparentTarget_=parent->GetID(); }
+            ImGui::EndDragDropTarget();
+        }
+    }
+
+    void ViewOptions()
+    {
+        ImGui::SetNextItemWidth(105); const char* modes[]={"Lit","Wireframe","Points"};
+        if (ImGui::Combo("##ViewMode",&viewMode_,modes,3)) camera_->SetFillMode(static_cast<FillMode>(viewMode_));
+        ImGui::SameLine(); bool ortho=camera_->IsOrthographic();
+        if (ImGui::Checkbox("Ortho",&ortho)) { camera_->SetOrthographic(ortho); camera_->SetOrthoSize(15); }
+        ImGui::SameLine(); if (ImGui::Button("View")) ImGui::OpenPopup("Viewport settings");
+        if (ImGui::BeginPopup("Viewport settings"))
+        {
+            if (ImGui::MenuItem("Focus selection","F")) FocusSelection();
+            if (ImGui::MenuItem("Reset camera")) ResetCamera();
+            bool shadows=GetSubsystem<Renderer>()->GetDrawShadows();
+            if (ImGui::Checkbox("Preview shadows",&shadows)) GetSubsystem<Renderer>()->SetDrawShadows(shadows);
+            ImGui::Checkbox("Frame statistics",&showStats_);
+            ImGui::Separator(); ImGui::TextDisabled("Q/W/E/R: tools   X: space");
+            ImGui::TextDisabled("Right mouse + WASD/QE: fly"); ImGui::TextDisabled("F: focus   Escape: cancel transform");
+            ImGui::EndPopup();
+        }
+        if (showStats_)
+        {
+            ImGui::SameLine(); auto* graphics=GetSubsystem<Graphics>();
+            ImGui::TextDisabled("%.1f ms | %u batches | %u primitives",ImGui::GetIO().DeltaTime*1000,graphics->GetNumBatches(),graphics->GetNumPrimitives());
+        }
+    }
+
     bool MatchesHierarchy(Node* node) const
     {
         if (!hierarchyFilter_[0] || node->GetName().Contains(hierarchyFilter_, false)) return true;
@@ -393,7 +478,18 @@ private:
             flags |= ImGuiTreeNodeFlags_Leaf;
         const bool open = ImGui::TreeNodeEx(static_cast<void*>(node), flags, "%s", node->GetName().Empty() ? "Unnamed node" : node->GetName().CString());
         if (ImGui::IsItemClicked())
-            document_->Select(node->GetID());
+        { document_->Select(node->GetID()); focusDetails_=true; }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) { document_->Select(node->GetID()); FocusSelection(); }
+        if (ImGui::BeginDragDropSource())
+        { const unsigned id=node->GetID(); ImGui::SetDragDropPayload("HELL_NODE",&id,sizeof(id)); ImGui::TextUnformatted(node->GetName().CString()); ImGui::EndDragDropSource(); }
+        NodeDropTarget(node);
+        if (ImGui::BeginPopupContextItem())
+        {
+            if (ImGui::MenuItem("Focus", "F")) { treeNode_=node->GetID(); treeAction_=3; }
+            if (ImGui::MenuItem("Duplicate", "Ctrl+D")) { treeNode_=node->GetID(); treeAction_=1; }
+            if (ImGui::MenuItem("Delete", "Delete")) { treeNode_=node->GetID(); treeAction_=2; }
+            ImGui::EndPopup();
+        }
         if (open)
         {
             for (const SharedPtr<Node>& child : node->GetChildren())
@@ -408,10 +504,16 @@ private:
         std::snprintf(name, sizeof(name), "%s", ref.name_.CString());
         if (label[0] != '#') ImGui::TextUnformatted(label);
         ImGui::SetNextItemWidth(-1);
-        bool apply = ImGui::InputText("Resource", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+        bool apply = ImGui::InputText("##Resource", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* payload=ImGui::AcceptDragDropPayload("HELL_RESOURCE"))
+            { std::snprintf(name,sizeof(name),"%s",static_cast<const char*>(payload->Data)); apply=true; }
+            ImGui::EndDragDropTarget();
+        }
         if (!resourceRoot_.Empty() && !selectedAsset_.Empty())
         {
-            if (ImGui::SmallButton("Use selected asset"))
+            if (ImGui::SmallButton("Use selected"))
             {
                 const String file = CanonicalPath(AddTrailingSlash(assetFolder_) + selectedAsset_);
                 if (IsWithin(resourceRoot_, file))
@@ -438,6 +540,9 @@ private:
         const Vector<AttributeInfo>* attributes = component->GetAttributes();
         if (!attributes)
             return;
+        if (!ImGui::BeginTable("Properties",2,ImGuiTableFlags_SizingStretchProp)) return;
+        ImGui::TableSetupColumn("Property",ImGuiTableColumnFlags_WidthStretch,.43f);
+        ImGui::TableSetupColumn("Value",ImGuiTableColumnFlags_WidthStretch,.57f);
         for (unsigned i = 0; i < attributes->Size(); ++i)
         {
             const AttributeInfo& attr = attributes->At(i);
@@ -447,10 +552,13 @@ private:
                 continue;
             if (attributeFilter_[0] && !attr.name_.Contains(attributeFilter_, false))
                 continue;
+            ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextWrapped("%s",attr.name_.CString());
+            ImGui::TableSetColumnIndex(1);
             ImGui::PushID(static_cast<int>(i));
             Variant value = component->GetAttribute(i);
             bool changed = false;
-            ImGui::TextUnformatted(attr.name_.CString());
             ImGui::SetNextItemWidth(-1);
             const char* label = "##value";
             switch (value.GetType())
@@ -482,6 +590,39 @@ private:
                 changed = ImGui::DragFloat(label, &v, 0.02f);
                 value = v;
                 break;
+            }
+            case VAR_DOUBLE:
+            {
+                double v=value.GetDouble(); changed=ImGui::InputDouble(label,&v,0,0,"%.6g"); value=v; break;
+            }
+            case VAR_INT64:
+            {
+                long long v=value.GetInt64(); changed=ImGui::InputScalar(label,ImGuiDataType_S64,&v); value=v; break;
+            }
+            case VAR_VECTOR4:
+            {
+                Vector4 v=value.GetVector4(); float a[]={v.x_,v.y_,v.z_,v.w_};
+                changed=ImGui::DragFloat4(label,a,.05f); value=Vector4(a[0],a[1],a[2],a[3]); break;
+            }
+            case VAR_INTVECTOR2:
+            {
+                IntVector2 v=value.GetIntVector2(); int a[]={v.x_,v.y_};
+                changed=ImGui::InputInt2(label,a); value=IntVector2(a[0],a[1]); break;
+            }
+            case VAR_INTVECTOR3:
+            {
+                IntVector3 v=value.GetIntVector3(); int a[]={v.x_,v.y_,v.z_};
+                changed=ImGui::InputInt3(label,a); value=IntVector3(a[0],a[1],a[2]); break;
+            }
+            case VAR_INTRECT:
+            {
+                IntRect v=value.GetIntRect(); int a[]={v.left_,v.top_,v.right_,v.bottom_};
+                changed=ImGui::InputInt4(label,a); value=IntRect(a[0],a[1],a[2],a[3]); break;
+            }
+            case VAR_RECT:
+            {
+                Rect v=value.GetRect(); float a[]={v.min_.x_,v.min_.y_,v.max_.x_,v.max_.y_};
+                changed=ImGui::DragFloat4(label,a,.05f); value=Rect(a[0],a[1],a[2],a[3]); break;
             }
             case VAR_VECTOR2:
             {
@@ -539,7 +680,7 @@ private:
             case VAR_RESOURCEREFLIST:
             {
                 ResourceRefList refs = value.GetResourceRefList();
-                ImGui::TextDisabled("%u material/resource slots", refs.names_.Size());
+                ImGui::TextDisabled("%u slots", refs.names_.Size());
                 for (unsigned slot = 0; slot < refs.names_.Size(); ++slot)
                 {
                     ImGui::PushID(static_cast<int>(slot));
@@ -555,7 +696,8 @@ private:
                 break;
             }
             default:
-                ImGui::TextDisabled("Structured value (read only)");
+                ImGui::TextDisabled("%s",value.ToString().Substring(0,100).CString());
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Structured attribute: read only in this editor");
                 break;
             }
             if (changed)
@@ -566,6 +708,27 @@ private:
             }
             ImGui::PopID();
         }
+        ImGui::EndTable();
+    }
+
+    bool AxisFields(const char* id,float* values,float speed,float reset,float minimum=0,float maximum=0)
+    {
+        bool changed=false; ImGui::PushID(id);
+        if (ImGui::BeginTable("Axes",3,ImGuiTableFlags_SizingStretchSame))
+        {
+            const char* names[]={"X","Y","Z"}; const ImVec4 colors[]={ImVec4(.95f,.38f,.38f,1),ImVec4(.45f,.82f,.4f,1),ImVec4(.35f,.65f,1,1)};
+            for (int axis=0;axis<3;++axis)
+            {
+                ImGui::TableNextColumn(); ImGui::PushID(axis); ImGui::PushStyleColor(ImGuiCol_Text,colors[axis]);
+                if (ImGui::Button(names[axis],ImVec2(18,0))) { values[axis]=reset; changed=true; }
+                ImGui::PopStyleColor(); if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reset %s",names[axis]);
+                ImGui::SameLine(0,2); ImGui::SetNextItemWidth(-1);
+                changed|=ImGui::DragFloat("##Axis",&values[axis],speed,minimum,maximum,"%.3f");
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PopID(); return changed;
     }
 
     void Inspector()
@@ -578,52 +741,69 @@ private:
         }
         char name[256];
         std::snprintf(name, sizeof(name), "%s", node->GetName().CString());
-        ImGui::TextDisabled("NODE");
-        ImGui::SetNextItemWidth(-1);
+
+        bool enabled = node->IsEnabled();
+        if (ImGui::Checkbox("##Enabled",&enabled)) { document_->BeginEdit(); node->SetEnabled(enabled); }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enabled in scene and player");
+        ImGui::SameLine(); ImGui::SetNextItemWidth(-1);
         if (ImGui::InputText("##NodeName", name, sizeof(name)))
         {
             document_->BeginEdit();
             node->SetName(name);
         }
-        bool enabled = node->IsEnabled();
-        if (ImGui::Checkbox("Enabled", &enabled))
-        {
-            document_->BeginEdit();
-            node->SetEnabled(enabled);
-        }
         ImGui::Separator();
-        ImGui::TextDisabled("TRANSFORM");
+        ImGui::TextUnformatted("Transform");
+        if (ImGui::BeginPopupContextItem("Transform actions"))
+        {
+            if (ImGui::MenuItem("Reset transform")) { document_->FinishEdit(); document_->BeginEdit(); node->SetTransform(Vector3::ZERO,Quaternion::IDENTITY,Vector3::ONE); document_->FinishEdit(); }
+            ImGui::EndPopup();
+        }
         Vector3 position = node->GetPosition();
         Vector3 rotation = node->GetRotation().EulerAngles();
         Vector3 scale = node->GetScale();
         float p[] = {position.x_, position.y_, position.z_};
         float r[] = {rotation.x_, rotation.y_, rotation.z_};
         float s[] = {scale.x_, scale.y_, scale.z_};
-        ImGui::TextUnformatted("Position");
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Position"); ImGui::SameLine(75);
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::DragFloat3("##Position", p, 0.05f))
+        if (AxisFields("Position",p,.05f,0))
         {
             document_->BeginEdit();
             node->SetPosition(Vector3(p[0],p[1],p[2]));
         }
-        ImGui::TextUnformatted("Rotation");
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Rotation"); ImGui::SameLine(75);
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::DragFloat3("##Rotation", r, 0.5f))
+        if (AxisFields("Rotation",r,.5f,0))
         {
             document_->BeginEdit();
             node->SetRotation(Quaternion(r[0],r[1],r[2]));
         }
-        ImGui::TextUnformatted("Scale");
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Scale"); ImGui::SameLine(75);
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::DragFloat3("##Scale", s, 0.02f, 0.01f, 1000.0f))
+        if (AxisFields("Scale",s,.02f,1,.01f,1000))
         {
             document_->BeginEdit();
             node->SetScale(Vector3(s[0],s[1],s[2]));
         }
         ImGui::Separator();
-        ImGui::Text("Components (%u)", node->GetComponents().Size());
+
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##AttributeFilter", "Filter component properties...", attributeFilter_, sizeof(attributeFilter_));
+        std::vector<String> types;
+        for (const auto& factory:context_->GetObjectFactories())
+            if (factory.second_->GetTypeInfo()->IsTypeOf(Component::GetTypeStatic())) types.push_back(factory.second_->GetFactoryTypeName());
+        std::sort(types.begin(),types.end());
+        if (ImGui::Button("+ Add Component",ImVec2(-1,0))) ImGui::OpenPopup("Add Component");
+        if (ImGui::BeginPopup("Add Component"))
+        {
+            ImGui::SetNextItemWidth(240); ImGui::InputTextWithHint("##ComponentSearch","Search components",componentSearch_,sizeof(componentSearch_));
+            ImGui::BeginChild("Component types",ImVec2(260,240));
+            for (const auto& type:types)
+                if ((!componentSearch_[0] || type.Contains(componentSearch_,false)) && ImGui::Selectable(type.CString()))
+                { if (!document_->AddComponent(type)) status_="Component already exists or is unavailable"; ImGui::CloseCurrentPopup(); }
+            ImGui::EndChild(); ImGui::EndPopup();
+        }
+
         Component* remove = nullptr;
         for (const SharedPtr<Component>& component : node->GetComponents())
         {
@@ -638,22 +818,7 @@ private:
         }
         if (remove)
             document_->RemoveComponent(remove);
-        const char* types[] = {"Light", "Camera", "StaticModel", "AnimatedModel", "AnimationController",
-            "RigidBody", "CollisionShape", "PhysicsWorld", "Zone", "SoundSource", "ParticleEmitter"};
-        ImGui::TextUnformatted("New component");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::Combo("##Component", &componentType_, types, sizeof(types) / sizeof(types[0]));
-        if (ImGui::Button("Add component"))
-        {
-            if (!document_->AddComponent(types[componentType_]))
-                status_ = "Component already exists or is unavailable in this build.";
-        }
-        ImGui::Separator();
-        if (ImGui::Button("Duplicate node"))
-            document_->DuplicateSelection();
-        ImGui::Separator();
-        if (ImGui::Button("Delete node"))
-            document_->DeleteSelection();
+
     }
 
     void FocusSelection()
@@ -670,6 +835,7 @@ private:
             distance = std::max(2.0f, bounds.Size().Length() * 1.5f);
         }
         cameraNode_->SetPosition(center - cameraNode_->GetWorldDirection() * distance);
+        if (camera_->IsOrthographic()) camera_->SetOrthoSize(std::max(1.0f,distance*1.5f));
     }
 
     void SelectionOverlay(const ImVec2& origin, int width, int height)
@@ -803,7 +969,8 @@ private:
     void SceneView()
     {
         GizmoToolbar();
-        ImGui::TextDisabled("Q/W/E/R: tools | X: local/world | RMB + WASD/QE: fly | Esc: cancel drag");
+        if (ImGui::GetContentRegionAvail().x>800) ImGui::SameLine();
+        ViewOptions();
         const ImVec2 available = ImGui::GetContentRegionAvail();
         const int width = std::max(1, static_cast<int>(available.x));
         const int height = std::max(1, static_cast<int>(available.y));
@@ -811,6 +978,26 @@ private:
         viewport_->SetScene(document_->GetScene());
         ImGui::Image(texture_.Get(), ImVec2(static_cast<float>(width), static_cast<float>(height)), ImVec2(0,0), ImVec2(1,1));
         const ImVec2 topLeft = ImGui::GetItemRectMin();
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* payload=ImGui::AcceptDragDropPayload("HELL_RESOURCE"))
+            {
+                const String name(static_cast<const char*>(payload->Data));
+                if (GetExtension(name)==".mdl")
+                {
+                    const ImVec2 mouse=ImGui::GetIO().MousePos;
+                    const Ray ray=camera_->GetScreenRay((mouse.x-topLeft.x)/width,(mouse.y-topLeft.y)/height);
+                    PODVector<RayQueryResult> hits; RayOctreeQuery query(hits,ray,RAY_TRIANGLE,300,DRAWABLE_GEOMETRY);
+                    document_->GetScene()->GetComponent<Octree>()->RaycastSingle(query);
+                    float distance=hits.Empty() ? 10.0f : hits[0].distance_;
+                    if (hits.Empty() && std::abs(ray.direction_.y_)>.0001f)
+                    { const float ground=-ray.origin_.y_/ray.direction_.y_; if (ground>0 && ground<300) distance=ground; }
+                    if (document_->AddModel(name,ray.origin_+ray.direction_*distance)) { status_="Model placed"; focusDetails_=true; }
+                    else status_="Model could not be loaded";
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
         const bool hovered = ImGui::IsItemHovered();
         ImGuiIO& io = ImGui::GetIO();
         if (hovered && !gizmoEditing_ && !io.WantTextInput && !ImGui::IsAnyItemActive())
@@ -836,6 +1023,7 @@ private:
             RayOctreeQuery query(results, ray, RAY_TRIANGLE, 300.0f, DRAWABLE_GEOMETRY);
             document_->GetScene()->GetComponent<Octree>()->RaycastSingle(query);
             document_->Select(results.Empty() ? 0 : results[0].node_->GetID());
+            ImGui::SetWindowFocus("Details");
         }
         if (ImGui::IsMouseDown(1))
         {
@@ -851,7 +1039,10 @@ private:
             if (ImGui::IsKeyDown(ImGuiKey_E)) cameraNode_->Translate(Vector3::UP * step);
         }
         if (io.MouseWheel)
-            cameraNode_->Translate(Vector3::FORWARD * io.MouseWheel);
+        {
+            if (camera_->IsOrthographic()) camera_->SetOrthoSize(Clamp(camera_->GetOrthoSize()*std::pow(1.12f,-io.MouseWheel),.1f,10000.0f));
+            else cameraNode_->Translate(Vector3::FORWARD * io.MouseWheel);
+        }
     }
 
     void RefreshAssets()
@@ -915,27 +1106,27 @@ private:
 
     void AssetBrowser()
     {
-        if (!ImGui::Begin("Assets", &showAssets_))
+        if (!ImGui::Begin("Content Browser", &showAssets_))
         {
             ImGui::End();
             return;
         }
         if (resourceRoot_.Empty())
         {
-            ImGui::TextUnformatted("Connect project resources");
-            ImGui::TextWrapped("Choose a project with a Resources folder, or a resource folder directly.");
+            if (ImGui::Button("Open Project")) projectDialog_=1;
+            ImGui::SameLine(); if (ImGui::Button("New Project")) projectDialog_=2;
             ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputTextWithHint("##ProjectFolder", "/absolute/path/to/project", projectPath_, sizeof(projectPath_));
             if (ImGui::Button("Mount resources")) MountResources();
-            ImGui::TextWrapped("Mount a loose resource folder, or use Project to create/open a project workspace.");
+
         }
         if (!resourceRoot_.Empty())
         {
             if (assets_->ConsumeRefresh()) RefreshAssets();
-            ImGui::TextWrapped("%s", resourceRoot_.CString());
-            if (ImGui::Button("Import model...")) assets_->ShowImporter(status_);
+            if (ImGui::Button("Import model...")) { assets_->ShowImporter(status_); ImGui::SetWindowFocus("Asset details"); }
             ImGui::SameLine();
-            if (ImGui::Button("New material")) assets_->NewMaterial(status_);
+            if (ImGui::Button("New material")) { assets_->NewMaterial(status_); ImGui::SetWindowFocus("Asset details"); }
+            ImGui::SameLine();
             if (ImGui::Button("Up") && assetFolder_ != resourceRoot_)
             {
                 assetFolder_ = CanonicalPath(GetParentPath(AddTrailingSlash(assetFolder_)));
@@ -946,24 +1137,50 @@ private:
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##AssetFilter", "Filter files...", assetFilter_, sizeof(assetFilter_));
-            ImGui::TextWrapped("Folder: %s", assetFolder_ == resourceRoot_ ? "/" : assetFolder_.Substring(resourceRoot_.Length()).CString());
-            ImGui::BeginChild("Asset listing", ImVec2(0, std::max(70.0f, ImGui::GetContentRegionAvail().y - 44)), true);
+
             String nextFolder;
-            for (const String& dir : assetDirs_)
-                if ((!assetFilter_[0] || dir.Contains(assetFilter_, false)) && ImGui::Selectable(("[Folder] " + dir).CString(), false))
-                    nextFolder = CanonicalPath(AddTrailingSlash(assetFolder_) + dir);
-            for (const String& file : assetFiles_)
-                if ((!assetFilter_[0] || file.Contains(assetFilter_, false)) && ImGui::Selectable(file.CString(), selectedAsset_ == file))
+            ImGui::BeginChild("Asset listing",ImVec2(0,std::max(60.0f,ImGui::GetContentRegionAvail().y-25)),true);
+            ImGui::BeginChild("Folders",ImVec2(165,0),true);
+            if (ImGui::Selectable("Resources",assetFolder_==resourceRoot_)) nextFolder=resourceRoot_;
+            for (const String& dir:assetDirs_)
+                if (ImGui::Selectable(("> "+dir).CString())) nextFolder=CanonicalPath(AddTrailingSlash(assetFolder_)+dir);
+            ImGui::EndChild(); ImGui::SameLine();
+            ImGui::BeginChild("Files",ImVec2(0,0));
+            const int columns=std::max(1,static_cast<int>(ImGui::GetContentRegionAvail().x/120));
+            if (ImGui::BeginTable("Asset tiles",columns,ImGuiTableFlags_SizingStretchSame))
+            {
+                for (const String& file:assetFiles_)
                 {
-                    selectedAsset_ = file;
-                    assets_->Select((AddTrailingSlash(assetFolder_) + file).Substring(AddTrailingSlash(resourceRoot_).Length()), status_);
+                    if (assetFilter_[0] && !file.Contains(assetFilter_,false)) continue;
+                    ImGui::TableNextColumn(); ImGui::PushID(file.CString());
+                    const ImVec2 origin=ImGui::GetCursorScreenPos(); const float tileWidth=ImGui::GetContentRegionAvail().x;
+                    const bool clicked=ImGui::Selectable("##Asset",selectedAsset_==file,0,ImVec2(tileWidth,76));
+                    const String extension=GetExtension(file);
+                    const char* kind=extension==".mdl" ? "MODEL" : extension==".xml" ? "XML" : extension==".obj" ? "OBJ" : "ASSET";
+                    auto* draw=ImGui::GetWindowDrawList();
+                    draw->AddRectFilled(ImVec2(origin.x+5,origin.y+3),ImVec2(origin.x+tileWidth-5,origin.y+48),IM_COL32(59,61,65,255),2);
+                    draw->AddText(ImVec2(origin.x+12,origin.y+18),IM_COL32(100,170,242,255),kind);
+                    draw->PushClipRect(origin,ImVec2(origin.x+tileWidth,origin.y+76),true);
+                    draw->AddText(ImVec2(origin.x+5,origin.y+54),ImGui::GetColorU32(ImGuiCol_Text),file.CString()); draw->PopClipRect();
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",file.CString());
+                    if (clicked)
+                    {
+                        selectedAsset_=file; assets_->Select((AddTrailingSlash(assetFolder_)+file).Substring(AddTrailingSlash(resourceRoot_).Length()),status_);
+                        ImGui::SetWindowFocus("Asset details");
+                    }
+                    if (ImGui::BeginDragDropSource())
+                    { const String resource=(AddTrailingSlash(assetFolder_)+file).Substring(AddTrailingSlash(resourceRoot_).Length()); ImGui::SetDragDropPayload("HELL_RESOURCE",resource.CString(),resource.Length()+1); ImGui::TextUnformatted(file.CString()); ImGui::EndDragDropSource(); }
+                    ImGui::PopID();
                 }
-            ImGui::EndChild();
+                ImGui::EndTable();
+            }
+            ImGui::EndChild(); ImGui::EndChild();
             if (!nextFolder.Empty())
             {
                 assetFolder_ = nextFolder;
                 RefreshAssets();
             }
+            if (selectedAsset_.Empty()) ImGui::TextDisabled("%s",assetFolder_==resourceRoot_ ? "/" : assetFolder_.Substring(resourceRoot_.Length()).CString());
             if (!selectedAsset_.Empty())
             {
                 ImGui::TextUnformatted(selectedAsset_.CString());
@@ -1002,19 +1219,19 @@ private:
             ImGui::DockBuilderAddNode(id, ImGuiDockNodeFlags_DockSpace);
             ImGui::DockBuilderSetNodeSize(id, ImGui::GetWindowSize());
             ImGuiID center = id;
-            const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.18f, nullptr, &center);
-            const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.29f, nullptr, &center);
-            const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.35f, nullptr, &center);
-            ImGuiID assetList = bottom;
-            const ImGuiID assetDetails = ImGui::DockBuilderSplitNode(assetList, ImGuiDir_Right, 0.62f, nullptr, &assetList);
-            ImGui::DockBuilderDockWindow("Hierarchy", left);
-            ImGui::DockBuilderDockWindow("Inspector", right);
-            ImGui::DockBuilderDockWindow("Scene viewport", center);
-            ImGui::DockBuilderDockWindow("Assets", assetList);
-            ImGui::DockBuilderDockWindow("Asset details", assetDetails);
-            ImGui::DockBuilderDockWindow("Scene file / status", assetList);
+            ImGuiID right=ImGui::DockBuilderSplitNode(center,ImGuiDir_Right,.25f,nullptr,&center);
+            const ImGuiID outliner=ImGui::DockBuilderSplitNode(right,ImGuiDir_Up,.33f,nullptr,&right);
+            ImGuiID bottom=ImGui::DockBuilderSplitNode(center,ImGuiDir_Down,.29f,nullptr,&center);
+
+            ImGui::DockBuilderDockWindow("Outliner",outliner);
+            ImGui::DockBuilderDockWindow("Details",right);
+            ImGui::DockBuilderDockWindow("Viewport",center);
+            ImGui::DockBuilderDockWindow("Content Browser",bottom);
+            ImGui::DockBuilderDockWindow("Console",bottom);
+            ImGui::DockBuilderDockWindow("Scene",bottom);
+            ImGui::DockBuilderDockWindow("Asset details",right);
             ImGui::DockBuilderFinish(id);
-            resetLayout_ = false;
+            resetLayout_ = false; focusContent_=true;
         }
         ImGui::DockSpace(id, ImVec2(0, 0));
         ImGui::End();
@@ -1087,8 +1304,7 @@ private:
             }
             if (ImGui::BeginMenu("Create"))
             {
-                if (ImGui::MenuItem("Cube")) document_->AddNode(true);
-                if (ImGui::MenuItem("Empty node")) document_->AddNode(false);
+                CreateMenu();
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("View"))
@@ -1098,13 +1314,12 @@ private:
                 if (ImGui::MenuItem("Reset workspace")) resetLayout_ = true;
                 ImGui::EndMenu();
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("HELL  /  Native workspace 0.9");
+
             ImGui::EndDisabled();
             ImGui::EndMainMenuBar();
         }
         const float menuHeight = ImGui::GetFrameHeight();
-        const float toolbarHeight = 52;
+        const float toolbarHeight = 38;
         const float footerHeight = ImGui::GetFrameHeight() + 6;
         ImGui::SetNextWindowPos(ImVec2(0, menuHeight));
         ImGui::SetNextWindowSize(ImVec2(width, toolbarHeight));
@@ -1112,74 +1327,65 @@ private:
             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::BeginDisabled(gizmoEditing_);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(ImVec4(0.32f, 0.80f, 0.72f, 1), "HELL");
-        ImGui::SameLine(84);
-        if (ImGui::Button("New")) RequestAction(1);
-        ImGui::SameLine();
         if (ImGui::Button("Save")) SaveScene();
         ImGui::SameLine();
-        if (ImGui::Button("Assets")) showAssets_ = true;
+        if (ImGui::Button("+ Add")) ImGui::OpenPopup("Quick create");
+        if (ImGui::BeginPopup("Quick create")) { CreateMenu(); ImGui::EndPopup(); }
         ImGui::SameLine();
-        if (ImGui::Button("Undo##toolbar")) document_->Undo();
-        ImGui::SameLine();
-        if (ImGui::Button("Redo##toolbar")) document_->Redo();
-        ImGui::SameLine();
-        if (ImGui::Button("Focus selection")) FocusSelection();
-        ImGui::SameLine();
-        if (ImGui::Button("Reset camera##toolbar")) ResetCamera();
-        ImGui::SameLine();
-        if (!play_.IsRunning())
-        {
-            if (ImGui::Button("Play")) StartPlay();
-        }
-        else if (ImGui::Button("Stop player"))
-        {
-            play_.RequestStop();
-            status_ = play_.Status().c_str();
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s%s",path_[0] ? GetFileNameAndExtension(path_).CString() : "Untitled scene",document_->IsDirty() ? " *" : "");
-        ImGui::EndDisabled();
-        ImGui::End();
-        Workspace(width, height, menuHeight + toolbarHeight, footerHeight);
-        ImGui::BeginDisabled(gizmoEditing_);
-        Panel("Hierarchy");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##HierarchySearch", "Search nodes...", hierarchyFilter_, sizeof(hierarchyFilter_));
-        if (ImGui::Button("+ Cube")) document_->AddNode(true);
-        ImGui::SameLine();
-        if (ImGui::Button("+ Node")) document_->AddNode(false);
-        ImGui::Separator();
-        if (ImGui::Selectable("Scene settings", document_->GetSelection() == document_->GetScene()))
-            document_->Select(document_->GetScene()->GetID());
-        for (const SharedPtr<Node>& child : document_->GetScene()->GetChildren())
-            DrawTree(child);
-        ImGui::End();
-        Panel("Inspector");
-        Inspector();
-        ImGui::End();
-        ImGui::EndDisabled();
-        Panel("Scene viewport");
-        SceneView();
-        ImGui::End();
-        ImGui::BeginDisabled(gizmoEditing_);
-        Panel("Scene file / status");
-        ImGui::TextUnformatted("Scene document");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::TextWrapped("%s%s",path_[0] ? path_ : "Untitled scene",document_->IsDirty() ? " *" : "");
-        if (ImGui::Button("Save scene")) SaveScene();
-        ImGui::SameLine();
-        if (ImGui::Button("Open scene")) sceneDialog_=1;
-        ImGui::SameLine(); if (ImGui::Button("Save As")) SaveScene(true);
+        if (ImGui::Button("Content")) { showAssets_=true; focusContent_=true; }
         ImGui::SameLine();
         if (ImGui::Button("Undo")) document_->Undo();
         ImGui::SameLine();
         if (ImGui::Button("Redo")) document_->Redo();
-        ImGui::TextWrapped("%s", status_.CString());
-        ImGui::TextDisabled("Ctrl+S: save | Ctrl+Z/Y: undo/redo | Ctrl+D: duplicate | Delete: remove selected node");
-        ImGui::TextDisabled("Play uses native components only. OBJ imports produce static meshes; game export is not implemented yet.");
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(),width*.46f));
+        if (!play_.IsRunning())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.16f,.36f,.58f,1));
+            if (ImGui::Button("Play",ImVec2(70,0))) StartPlay();
+            ImGui::PopStyleColor();
+        }
+        else if (ImGui::Button("Stop",ImVec2(70,0))) { play_.RequestStop(); status_=play_.Status().c_str(); }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s%s",path_[0] ? GetFileNameAndExtension(path_).CString() : "Untitled",document_->IsDirty() ? " *" : "");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",path_[0] ? path_ : "Save to choose a scene path");
+        if (!project_.name.Empty()) { ImGui::SameLine(std::max(ImGui::GetCursorPosX(),width-220)); ImGui::TextDisabled("%s",project_.name.CString()); }
+        ImGui::EndDisabled();
         ImGui::End();
-        if (showAssets_) { AssetBrowser(); assets_->Draw(*document_, status_); }
+        Workspace(width, height, menuHeight + toolbarHeight, footerHeight);
+        ImGui::BeginDisabled(gizmoEditing_);
+        Panel("Outliner");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##HierarchySearch", "Search nodes...", hierarchyFilter_, sizeof(hierarchyFilter_));
+        if (ImGui::Button("+ Add")) ImGui::OpenPopup("Create object");
+        if (ImGui::BeginPopup("Create object")) { CreateMenu(); ImGui::EndPopup(); }
+        ImGui::SameLine(); ImGui::TextDisabled("%u objects",document_->GetScene()->GetNumChildren(true));
+        if (ImGui::Selectable("World", document_->GetSelection() == document_->GetScene()))
+        { document_->Select(document_->GetScene()->GetID()); focusDetails_=true; }
+        NodeDropTarget(document_->GetScene());
+        for (const SharedPtr<Node>& child : document_->GetScene()->GetChildren()) DrawTree(child);
+        if (reparentNode_) { status_=document_->Reparent(reparentNode_,reparentTarget_) ? "Object reparented" : "Cannot reparent: cycle, unchanged parent, or unsupported parent scale"; reparentNode_=0; }
+        if (treeAction_) { document_->Select(treeNode_); if (treeAction_==1) document_->DuplicateSelection(); else if (treeAction_==2) document_->DeleteSelection(); else FocusSelection(); treeAction_=0; }
+        ImGui::End();
+        Panel("Details");
+        Inspector();
+        ImGui::End();
+        ImGui::EndDisabled();
+        Panel("Viewport");
+        SceneView();
+        ImGui::End();
+        ImGui::BeginDisabled(gizmoEditing_);
+        Panel("Scene");
+        ImGui::TextWrapped("%s%s",path_[0] ? path_ : "Untitled scene",document_->IsDirty() ? " *" : "");
+        if (ImGui::Button("Open")) sceneDialog_=1;
+        ImGui::SameLine(); if (ImGui::Button("Save")) SaveScene();
+        ImGui::SameLine(); if (ImGui::Button("Save As")) SaveScene(true);
+        ImGui::Separator(); ImGui::TextWrapped("%s",status_.CString());
+        ImGui::End();
+        if (showAssets_) AssetBrowser();
+        assets_->Draw(*document_,status_);
+        DrawConsole();
+        if (focusDetails_ && !ImGui::IsMouseDown(0)) { ImGui::SetWindowFocus("Details"); focusDetails_=false; }
+        if (focusContent_) { ImGui::SetWindowFocus("Details"); ImGui::SetWindowFocus("Content Browser"); focusContent_=false; }
         ImGui::EndDisabled();
         ImGui::SetNextWindowPos(ImVec2(0, height - footerHeight));
         ImGui::SetNextWindowSize(ImVec2(width, footerHeight));
@@ -1191,6 +1397,7 @@ private:
         ImGui::TextDisabled("%.0f FPS  |  %s  |", io.Framerate, play_.IsRunning() ? "Player running" : "Edit mode");
         ImGui::SameLine();
         ImGui::TextUnformatted(status_.CString());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",status_.CString());
         ImGui::End();
         if (action_)
         {
@@ -1337,6 +1544,7 @@ private:
     bool gizmoSelfTest_ = false;
     bool assetSelfTest_ = false;
     bool projectSelfTest_ = false;
+    bool authoringSelfTest_ = false;
     std::unique_ptr<Hell::AssetWorkspace> assets_;
     unsigned gizmoNode_ = 0;
     float moveSnap_ = 0.5f;
@@ -1363,7 +1571,15 @@ private:
     char projectPath_[1024] = {};
     bool showAssets_ = true;
     bool resetLayout_ = false;
-    int componentType_ = 0;
+    bool focusContent_=false,focusDetails_=false;
+    struct ConsoleLine { String text; int level; };
+    std::vector<ConsoleLine> console_;
+    char logSearch_[128]={},componentSearch_[128]={};
+    int logLevel_=0;
+    bool logFollow_=true,showStats_=false;
+    unsigned reparentNode_=0,reparentTarget_=0,treeNode_=0;
+    int treeAction_=0;
+    int viewMode_=0;
     char attributeFilter_[128] = {};
     char hierarchyFilter_[128] = {};
     char assetFilter_[128] = {};
