@@ -1,0 +1,5 @@
+https://github.com/CedricGuillemet/ImGuizmo
+Tag: 1.83
+Commit: 664cf2d73864a36b2a8b5091d33fc4578c885eca
+Local changes: define math operators before imgui.h; replace obsolete CaptureMouseFromApp; correct SetRect Y maximum.
+Whitespace: trailing whitespace normalized.

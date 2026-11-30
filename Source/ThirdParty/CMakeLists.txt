@@ -63,10 +63,6 @@ if (NOT WEB)
 endif()
 
 if (NOT IOS AND NOT ANDROID AND NOT WEB)
-    if (HELL_BUILD_ASSET_TOOLS)
-        add_subdirectory(Assimp)
-        add_subdirectory(Poco)
-    endif ()
     add_subdirectory(libsquish)
 endif ()
 

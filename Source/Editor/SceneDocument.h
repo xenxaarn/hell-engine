@@ -108,7 +108,10 @@ public:
     void BeginEdit()
     {
         if (pending_.empty())
+        {
             pending_ = Snapshot();
+            pendingDirty_ = dirty_;
+        }
         dirty_ = true;
     }
 
@@ -123,7 +126,21 @@ public:
                 undo_.erase(undo_.begin());
             redo_.clear();
         }
+        else
+            dirty_ = pendingDirty_;
         pending_.clear();
+    }
+
+    bool CancelEdit()
+    {
+        if (pending_.empty()) return false;
+        const bool restored = Restore(pending_);
+        if (restored)
+        {
+            dirty_ = pendingDirty_;
+            pending_.clear();
+        }
+        return restored;
     }
 
     Node* AddNode(bool cube)
@@ -278,6 +295,7 @@ private:
     SharedPtr<Scene> scene_;
     unsigned selection_ = 0;
     bool dirty_ = false;
+    bool pendingDirty_ = false;
     String error_;
     std::string pending_;
     std::vector<std::string> undo_;

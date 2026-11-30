@@ -29,3 +29,6 @@ Script/Haxe/*
 
 /Submodules/CEF/
 /Data/AtomicEditor/CodeEditor/
+
+# local patch exports
+/hell-engine-native-editor-*.patch

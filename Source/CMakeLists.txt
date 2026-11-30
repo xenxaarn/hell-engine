@@ -5,8 +5,3 @@ option(ATOMIC_PROFILING "Enable profiler" OFF)
 
 add_subdirectory(ThirdParty)
 add_subdirectory(Atomic)
-
-if (HELL_BUILD_ASSET_TOOLS)
-    add_subdirectory(Tools)
-    add_subdirectory(ToolCore)
-endif ()

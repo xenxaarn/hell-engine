@@ -5,6 +5,8 @@
 #include <Atomic/Core/CoreEvents.h>
 #include <Atomic/Core/Attribute.h>
 #include <Atomic/Input/InputEvents.h>
+#include <Atomic/Input/Input.h>
+#include "GizmoTests.h"
 #include <Atomic/Resource/XMLFile.h>
 #include <Atomic/Graphics/Camera.h>
 #include <Atomic/Graphics/Drawable.h>
@@ -37,6 +39,8 @@
 
 #include "SceneDocument.h"
 #include "EditorTheme.h"
+#include "GizmoTransform.h"
+#include <ImGuizmo.h>
 #include <imgui_internal.h>
 
 using namespace Atomic;
@@ -68,7 +72,8 @@ public:
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         for (const String& arg : GetArguments())
         {
-            selfTest_ |= arg == "--self-test";
+            selfTest_ |= arg == "--self-test" || arg == "--gizmo-self-test";
+            gizmoSelfTest_ |= arg == "--gizmo-self-test";
             smokeTest_ |= arg == "--smoke-test";
         }
         const String preferences = GetSubsystem<FileSystem>()->GetAppPreferencesDir("HellEngine", "Editor");
@@ -91,7 +96,8 @@ public:
         document_.reset(new SceneDocument(context_));
         if (selfTest_)
         {
-            RunTests();
+            if (gizmoSelfTest_) RunGizmoTests();
+            else RunTests();
             return;
         }
         engine_->SetMaxFps(60);
@@ -533,16 +539,109 @@ private:
                 for (unsigned axis = 1; axis <= 4; axis <<= 1)
                     if (!(i & axis)) line(points[i], points[i | axis], IM_COL32(255, 190, 65, 255));
         }
-        const Vector3 center = node->GetWorldPosition();
-        line(center, center + Vector3::RIGHT, IM_COL32(245, 85, 85, 255));
-        line(center, center + Vector3::UP, IM_COL32(85, 235, 125, 255));
-        line(center, center + Vector3::FORWARD, IM_COL32(85, 145, 255, 255));
         draw->PopClipRect();
+    }
+
+    void GizmoToolbar()
+    {
+        ImGui::BeginDisabled(gizmoEditing_);
+        const char* tools[] = {"Select", "Move", "Rotate", "Scale"};
+        for (int i = 0; i < 4; ++i)
+        {
+            if (i) ImGui::SameLine();
+            if (ImGui::Selectable(tools[i], static_cast<int>(tool_) == i, 0, ImVec2(52, 0)))
+                tool_ = static_cast<Hell::TransformTool>(i);
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(tool_ == Hell::TransformTool::Scale);
+        if (ImGui::Button(tool_ == Hell::TransformTool::Scale ? "Local (scale)" : localGizmo_ ? "Local##space" : "World##space")) localGizmo_ = !localGizmo_;
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::Checkbox("Snap", &snapGizmo_);
+        ImGui::SameLine();
+        if (ImGui::Button("Settings")) ImGui::OpenPopup("Snap settings");
+        if (ImGui::BeginPopup("Snap settings"))
+        {
+            ImGui::TextUnformatted("Snap increments");
+            ImGui::InputFloat("Move (units)", &moveSnap_, 0.1f, 1.0f);
+            ImGui::InputFloat("Rotate (degrees)", &rotateSnap_, 1.0f, 15.0f);
+            ImGui::InputFloat("Scale (factor)", &scaleSnap_, 0.05f, 0.1f);
+            moveSnap_ = std::isfinite(moveSnap_) ? Clamp(moveSnap_, 0.001f, 10000.0f) : 0.5f;
+            rotateSnap_ = std::isfinite(rotateSnap_) ? Clamp(rotateSnap_, 0.1f, 180.0f) : 15.0f;
+            scaleSnap_ = std::isfinite(scaleSnap_) ? Clamp(scaleSnap_, 0.001f, 10.0f) : 0.1f;
+            ImGui::TextDisabled("Scale handles follow local axes in either space mode.");
+            ImGui::EndPopup();
+        }
+        ImGui::EndDisabled();
+    }
+
+    bool DrawGizmo(const ImVec2& origin, int width, int height, bool hovered)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        if (gizmoCancelled_)
+        {
+            if (!ImGui::IsMouseDown(0)) gizmoCancelled_ = false;
+            return true;
+        }
+        if (gizmoEditing_ && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+            !GetSubsystem<Input>()->HasFocus() || action_ || quit_))
+        {
+            ImGuizmo::Enable(false);
+            document_->CancelEdit();
+            gizmoEditing_ = false;
+            gizmoCancelled_ = true;
+            status_ = "Transform cancelled.";
+            return true;
+        }
+        Node* node = document_->GetSelection();
+        if (!node || node == document_->GetScene() || tool_ == Hell::TransformTool::Select) return false;
+        if (!Hell::CanManipulate(node))
+        {
+            ImGui::GetWindowDrawList()->AddText(origin, IM_COL32(255,190,65,255),
+                "Gizmos need positive, non-zero node and ancestor scales. Use the inspector.");
+            return false;
+        }
+        ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
+        ImGuizmo::SetRect(origin.x, origin.y, static_cast<float>(width), static_cast<float>(height));
+        ImGuizmo::SetOrthographic(camera_->IsOrthographic());
+        ImGuizmo::SetID(static_cast<int>(node->GetID()));
+        ImGuizmo::Enable(gizmoEditing_ || (hovered && !ImGui::IsMouseDown(1) && !io.WantTextInput && !ImGui::IsAnyItemActive()));
+        const Matrix4 view = Hell::ToGizmoMatrix(camera_->GetView().ToMatrix4());
+        const Matrix4 projection = Hell::ToGizmoMatrix(camera_->GetProjection());
+        Matrix4 model = Hell::ToGizmoMatrix(Hell::GizmoModel(node));
+        const ImGuizmo::OPERATION operation = tool_ == Hell::TransformTool::Move ? ImGuizmo::TRANSLATE :
+            tool_ == Hell::TransformTool::Rotate ? ImGuizmo::ROTATE : ImGuizmo::SCALE;
+        const float amount = tool_ == Hell::TransformTool::Move ? moveSnap_ : tool_ == Hell::TransformTool::Rotate ? rotateSnap_ : scaleSnap_;
+        const float snap[] = {amount, amount, amount};
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(origin, ImVec2(origin.x + width, origin.y + height), true);
+        const bool changed = ImGuizmo::Manipulate(view.Data(), projection.Data(), operation,
+            (localGizmo_ || tool_ == Hell::TransformTool::Scale) ? ImGuizmo::LOCAL : ImGuizmo::WORLD, const_cast<float*>(model.Data()), nullptr,
+            snapGizmo_ ? snap : nullptr);
+        draw->PopClipRect();
+        const bool usingGizmo = ImGuizmo::IsUsing();
+        if (usingGizmo && !gizmoEditing_)
+        {
+            document_->FinishEdit();
+            document_->BeginEdit();
+            gizmoEditing_ = true;
+            gizmoNode_ = node->GetID();
+        }
+        if (changed && gizmoEditing_ && node->GetID() == gizmoNode_)
+            Hell::ApplyGizmoMatrix(node, Hell::GizmoMatrix(model.Data()), tool_);
+        if (!usingGizmo && gizmoEditing_)
+        {
+            document_->FinishEdit();
+            gizmoEditing_ = false;
+            status_ = "Transform applied. Ctrl+Z to undo.";
+        }
+        return usingGizmo || (hovered && !ImGui::IsMouseDown(1) && !io.WantTextInput && ImGuizmo::IsOver());
     }
 
     void SceneView()
     {
-        ImGui::TextDisabled("RMB + WASD/QE: fly  |  Wheel: dolly  |  Click: select  |  F: focus");
+        GizmoToolbar();
+        ImGui::TextDisabled("Q/W/E/R: tools | X: local/world | RMB + WASD/QE: fly | Esc: cancel drag");
         const ImVec2 available = ImGui::GetContentRegionAvail();
         const int width = std::max(1, static_cast<int>(available.x));
         const int height = std::max(1, static_cast<int>(available.y));
@@ -550,11 +649,24 @@ private:
         viewport_->SetScene(document_->GetScene());
         ImGui::Image(texture_.Get(), ImVec2(static_cast<float>(width), static_cast<float>(height)), ImVec2(0,0), ImVec2(1,1));
         const ImVec2 topLeft = ImGui::GetItemRectMin();
-        SelectionOverlay(topLeft, width, height);
-        if (!ImGui::IsItemHovered())
-            return;
+        const bool hovered = ImGui::IsItemHovered();
         ImGuiIO& io = ImGui::GetIO();
-        if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F, false)) FocusSelection();
+        if (hovered && !gizmoEditing_ && !io.WantTextInput && !ImGui::IsAnyItemActive())
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_F, false)) FocusSelection();
+            if (!ImGui::IsMouseDown(1) && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper)
+            {
+                if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) tool_ = Hell::TransformTool::Select;
+                if (ImGui::IsKeyPressed(ImGuiKey_W, false)) tool_ = Hell::TransformTool::Move;
+                if (ImGui::IsKeyPressed(ImGuiKey_E, false)) tool_ = Hell::TransformTool::Rotate;
+                if (ImGui::IsKeyPressed(ImGuiKey_R, false)) tool_ = Hell::TransformTool::Scale;
+                if (ImGui::IsKeyPressed(ImGuiKey_X, false)) localGizmo_ = !localGizmo_;
+            }
+        }
+        SelectionOverlay(topLeft, width, height);
+        const bool gizmoBlocksMouse = DrawGizmo(topLeft, width, height, hovered);
+        if (!hovered || gizmoBlocksMouse)
+            return;
         if (ImGui::IsMouseClicked(0))
         {
             const Ray ray = camera_->GetScreenRay((io.MousePos.x - topLeft.x) / width, (io.MousePos.y - topLeft.y) / height);
@@ -742,10 +854,10 @@ private:
 
     void Draw(StringHash, VariantMap&)
     {
-        if (!ImGui::IsAnyItemActive())
+        if (!ImGui::IsAnyItemActive() && !gizmoEditing_)
             document_->FinishEdit();
         ImGuiIO& io = ImGui::GetIO();
-        if (!io.WantTextInput && !ImGui::IsAnyItemActive())
+        if (!io.WantTextInput && !ImGui::IsAnyItemActive() && !gizmoEditing_)
         {
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false))
                 status_ = document_->Save(path_) ? "Scene saved." : document_->Error();
@@ -762,6 +874,7 @@ private:
         const float height = ImGui::GetIO().DisplaySize.y;
         if (ImGui::BeginMainMenuBar())
         {
+            ImGui::BeginDisabled(gizmoEditing_);
             if (ImGui::BeginMenu("Scene"))
             {
                 if (ImGui::MenuItem("New")) RequestAction(1);
@@ -792,7 +905,8 @@ private:
                 ImGui::EndMenu();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("HELL  /  Native workspace 0.6");
+            ImGui::TextDisabled("HELL  /  Native workspace 0.7");
+            ImGui::EndDisabled();
             ImGui::EndMainMenuBar();
         }
         const float menuHeight = ImGui::GetFrameHeight();
@@ -802,6 +916,7 @@ private:
         ImGui::SetNextWindowSize(ImVec2(width, toolbarHeight));
         ImGui::Begin("Toolbar", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::BeginDisabled(gizmoEditing_);
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(ImVec4(0.32f, 0.80f, 0.72f, 1), "HELL");
         ImGui::SameLine(84);
@@ -830,8 +945,10 @@ private:
         }
         ImGui::SameLine();
         ImGui::TextDisabled(document_->IsDirty() ? "Unsaved changes" : "Saved / new scene");
+        ImGui::EndDisabled();
         ImGui::End();
         Workspace(width, height, menuHeight + toolbarHeight, footerHeight);
+        ImGui::BeginDisabled(gizmoEditing_);
         Panel("Hierarchy");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##HierarchySearch", "Search nodes...", hierarchyFilter_, sizeof(hierarchyFilter_));
@@ -847,9 +964,11 @@ private:
         Panel("Inspector");
         Inspector();
         ImGui::End();
+        ImGui::EndDisabled();
         Panel("Scene viewport");
         SceneView();
         ImGui::End();
+        ImGui::BeginDisabled(gizmoEditing_);
         Panel("Scene file / status");
         ImGui::TextUnformatted("Scene document");
         ImGui::SetNextItemWidth(-1);
@@ -863,9 +982,10 @@ private:
         if (ImGui::Button("Redo")) document_->Redo();
         ImGui::TextWrapped("%s", status_.CString());
         ImGui::TextDisabled("Ctrl+S: save | Ctrl+Z/Y: undo/redo | Ctrl+D: duplicate | Delete: remove selected node");
-        ImGui::TextDisabled("Play uses native components only. Draggable gizmos and importing are not implemented yet.");
+        ImGui::TextDisabled("Play uses native components only. Importing and game export are not implemented yet.");
         ImGui::End();
         if (showAssets_) AssetBrowser();
+        ImGui::EndDisabled();
         ImGui::SetNextWindowPos(ImVec2(0, height - footerHeight));
         ImGui::SetNextWindowSize(ImVec2(width, footerHeight));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 3));
@@ -912,6 +1032,12 @@ private:
             std::puts("HELL_EDITOR_SMOKE_OK");
             quit_ = true;
         }
+    }
+
+    void RunGizmoTests()
+    {
+        exitCode_ = RunGizmoChecks(context_);
+        engine_->Exit();
     }
 
     void RunTests()
@@ -988,6 +1114,16 @@ private:
         engine_->Exit();
     }
 
+    Hell::TransformTool tool_ = Hell::TransformTool::Move;
+    bool localGizmo_ = false;
+    bool snapGizmo_ = false;
+    bool gizmoEditing_ = false;
+    bool gizmoCancelled_ = false;
+    bool gizmoSelfTest_ = false;
+    unsigned gizmoNode_ = 0;
+    float moveSnap_ = 0.5f;
+    float rotateSnap_ = 15.0f;
+    float scaleSnap_ = 0.1f;
     PlaySession play_;
     std::unique_ptr<SceneDocument> document_;
     SharedPtr<Node> cameraNode_;
