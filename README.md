@@ -38,15 +38,27 @@ Viewport tools: **Q** select, **W** move, **E** rotate, **R** scale, **X** local
 
 Controls: right mouse + **WASD/QE** to fly, wheel to dolly, **F** over the viewport to focus selection. **Ctrl+S** saves; **Ctrl+Z/Y** undoes/redoes; **Ctrl+D** duplicates; **Delete** removes the selected node.
 
+## Assets and materials
+
+Mount a project resource folder in **Assets**. Select textures, native `.mdl` models or material XML to preview them in **Asset details**. Model/material previews support right-drag orbit and wheel zoom. **Add model to scene** is undoable.
+
+**Import model…** reads a static OBJ and creates a native `.mdl` plus `.mdl.import.xml` settings sidecar inside the mounted root. It supports positions, normals, UVs, negative indices and convex planar polygons. Scale, Z reflection, UV-V flip and flat-normal regeneration are configurable. Select the sidecar and choose **Load import settings** to reuse them with a **new output name**; existing models are never overwritten.
+
+This importer does not import MTL files, material groups, smoothing groups, animation, FBX or glTF. Material groups are merged into one geometry; warnings explain omitted material/smoothing data. Concave or non-planar polygons must be triangulated before import. Sources are limited to 64 MiB and outputs to 500,000 triangles. Importing runs synchronously.
+
+**New material** creates a staged material. Edit diffuse color, shininess, one of the offered techniques and a diffuse texture resource path. **Save material** writes project material XML; **Assign saved material (slot 0)** assigns it to a selected StaticModel/CustomGeometry with scene undo support. Other engine-supported material properties are retained by editing a clone.
+
+Material previews do not modify live scene materials until Save. Replacing a material file requires confirmation; asset-file writes themselves are **not part of scene undo**. Dirty material edits are guarded when switching assets or quitting. CoreData, non-material XML and symlink output targets are protected.
+
 ## Status
 
-This is an editor under development, not a complete game-authoring suite. Asset importing and game export are unfinished. Gizmos require positive, non-zero scales on the selected node and its ancestors; mirrored/singular transforms remain inspector-only. Parented edits follow the engine's TRS model, not arbitrary shear. Play runs native components only: JavaScript/C# gameplay and player audio are not enabled. Docking stays inside the main OS window.
+This is an editor under development, not a complete game-authoring suite. Importing is limited to the OBJ workflow above; game export is unfinished. Gizmos require positive, non-zero scales on the selected node and its ancestors; mirrored/singular transforms remain inspector-only. Parented edits follow the engine's TRS model, not arbitrary shear. Play runs native components only: JavaScript/C# gameplay and player audio are not enabled. Docking stays inside the main OS window.
 
 ## Source layout
 
 ```text
 Source/Atomic/       Engine core and OpenGL renderer; existing API names retained
-Source/Editor/       Native workspace, theme, scene document, Play-session control
+Source/Editor/       Native workspace, assets/materials, gizmos, scene document and Play control
 Source/Player/       Standalone native scene player
 Source/ThirdParty/   Bundled dependencies and their licenses
 Resources/CoreData/ Engine runtime resources

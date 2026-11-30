@@ -1185,6 +1185,9 @@ bool FileSystem::RemoveDir(const String& directoryIn, bool recursive)
 #ifdef __APPLE__
         return remove(GetNativePath(directory).CString()) == 0;
 #endif
+#ifdef __linux__
+        return rmdir(GetNativePath(directory).CString()) == 0;
+#endif
     }
 
     // delete all files at this level

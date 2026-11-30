@@ -7,6 +7,7 @@
 #include <Atomic/Input/InputEvents.h>
 #include <Atomic/Input/Input.h>
 #include "GizmoTests.h"
+#include "AssetTests.h"
 #include <Atomic/Resource/XMLFile.h>
 #include <Atomic/Graphics/Camera.h>
 #include <Atomic/Graphics/Drawable.h>
@@ -40,6 +41,7 @@
 #include "SceneDocument.h"
 #include "EditorTheme.h"
 #include "GizmoTransform.h"
+#include "AssetWorkspace.h"
 #include <ImGuizmo.h>
 #include <imgui_internal.h>
 
@@ -72,7 +74,8 @@ public:
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
         for (const String& arg : GetArguments())
         {
-            selfTest_ |= arg == "--self-test" || arg == "--gizmo-self-test";
+            selfTest_ |= arg == "--self-test" || arg == "--gizmo-self-test" || arg == "--asset-self-test";
+            assetSelfTest_ |= arg == "--asset-self-test";
             gizmoSelfTest_ |= arg == "--gizmo-self-test";
             smokeTest_ |= arg == "--smoke-test";
         }
@@ -88,7 +91,7 @@ public:
         engineParameters_[EP_RESOURCE_PREFIX_PATHS] = "";
         engineParameters_[EP_RESOURCE_PATHS] = GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/CoreData;" + GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/Editor";
         std::snprintf(path_, sizeof(path_), "%sScene.xml", preferences.CString());
-        iniPath_ = preferences + "workspace-v06.ini";
+        iniPath_ = preferences + "workspace-v08.ini";
     }
 
     void Start() override
@@ -96,7 +99,8 @@ public:
         document_.reset(new SceneDocument(context_));
         if (selfTest_)
         {
-            if (gizmoSelfTest_) RunGizmoTests();
+            if (assetSelfTest_) RunAssetTests();
+            else if (gizmoSelfTest_) RunGizmoTests();
             else RunTests();
             return;
         }
@@ -106,6 +110,7 @@ public:
         ImGui::GetIO().IniFilename = stableIniPath.CString();
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
         Hell::ApplyEditorTheme(context_);
+        assets_.reset(new Hell::AssetWorkspace(context_));
         cameraNode_ = new Node(context_);
         camera_ = cameraNode_->CreateComponent<Camera>();
         camera_->SetFarClip(300.0f);
@@ -124,6 +129,7 @@ public:
     {
         if (texture_ && texture_->GetRenderSurface())
             texture_->GetRenderSurface()->SetViewport(0, nullptr);
+        assets_.reset();
         viewport_.Reset();
         document_.reset();
     }
@@ -184,7 +190,7 @@ private:
     void RequestAction(int action)
     {
         document_->FinishEdit();
-        if (document_->IsDirty())
+        if (document_->IsDirty() || (action == 3 && assets_ && assets_->IsDirty()))
             action_ = action;
         else
             ApplyAction(action);
@@ -744,9 +750,10 @@ private:
             return;
         }
         resourceRoot_ = root;
+        assets_->SetRoot(root);
         assetFolder_ = root;
         RefreshAssets();
-        status_ = "Resources mounted. CoreData keeps priority; no files were imported or modified.";
+        status_ = "Resources mounted. CoreData keeps priority. Select an asset for preview, or import a static OBJ.";
     }
 
     void AssetBrowser()
@@ -759,16 +766,19 @@ private:
         if (resourceRoot_.Empty())
         {
             ImGui::TextUnformatted("Connect project resources");
-            ImGui::TextDisabled("Choose a project with a Resources folder, or a resource folder directly.");
-            ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - 150));
+            ImGui::TextWrapped("Choose a project with a Resources folder, or a resource folder directly.");
+            ImGui::SetNextItemWidth(-1.0f);
             ImGui::InputTextWithHint("##ProjectFolder", "/absolute/path/to/project", projectPath_, sizeof(projectPath_));
-            ImGui::SameLine();
             if (ImGui::Button("Mount resources")) MountResources();
-            ImGui::TextDisabled("One resource root per session. Asset importing is not available yet.");
+            ImGui::TextWrapped("One resource root per session. Mount it to import OBJ, edit materials and preview assets.");
         }
         if (!resourceRoot_.Empty())
         {
-            ImGui::TextDisabled("%s", resourceRoot_.CString());
+            if (assets_->ConsumeRefresh()) RefreshAssets();
+            ImGui::TextWrapped("%s", resourceRoot_.CString());
+            if (ImGui::Button("Import model...")) assets_->ShowImporter(status_);
+            ImGui::SameLine();
+            if (ImGui::Button("New material")) assets_->NewMaterial(status_);
             if (ImGui::Button("Up") && assetFolder_ != resourceRoot_)
             {
                 assetFolder_ = CanonicalPath(GetParentPath(AddTrailingSlash(assetFolder_)));
@@ -777,10 +787,9 @@ private:
             ImGui::SameLine();
             if (ImGui::Button("Refresh")) RefreshAssets();
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(220);
+            ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##AssetFilter", "Filter files...", assetFilter_, sizeof(assetFilter_));
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", assetFolder_ == resourceRoot_ ? "/" : assetFolder_.Substring(resourceRoot_.Length()).CString());
+            ImGui::TextWrapped("Folder: %s", assetFolder_ == resourceRoot_ ? "/" : assetFolder_.Substring(resourceRoot_.Length()).CString());
             ImGui::BeginChild("Asset listing", ImVec2(0, std::max(70.0f, ImGui::GetContentRegionAvail().y - 44)), true);
             String nextFolder;
             for (const String& dir : assetDirs_)
@@ -788,7 +797,10 @@ private:
                     nextFolder = CanonicalPath(AddTrailingSlash(assetFolder_) + dir);
             for (const String& file : assetFiles_)
                 if ((!assetFilter_[0] || file.Contains(assetFilter_, false)) && ImGui::Selectable(file.CString(), selectedAsset_ == file))
+                {
                     selectedAsset_ = file;
+                    assets_->Select((AddTrailingSlash(assetFolder_) + file).Substring(AddTrailingSlash(resourceRoot_).Length()), status_);
+                }
             ImGui::EndChild();
             if (!nextFolder.Empty())
             {
@@ -799,7 +811,8 @@ private:
             {
                 ImGui::TextUnformatted(selectedAsset_.CString());
                 ImGui::SameLine();
-                if (GetExtension(selectedAsset_) == ".xml" && ImGui::Button("Open XML scene"))
+                if (GetExtension(selectedAsset_) == ".xml" && !selectedAsset_.EndsWith(".import.xml") &&
+                    !assets_->IsMaterial((AddTrailingSlash(assetFolder_) + selectedAsset_).Substring(AddTrailingSlash(resourceRoot_).Length())) && ImGui::Button("Open XML scene"))
                 {
                     const String candidate = CanonicalPath(AddTrailingSlash(assetFolder_) + selectedAsset_);
                     if (!IsWithin(resourceRoot_, candidate) || candidate.Length() >= sizeof(path_))
@@ -834,12 +847,15 @@ private:
             ImGuiID center = id;
             const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.18f, nullptr, &center);
             const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.29f, nullptr, &center);
-            const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.28f, nullptr, &center);
+            const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.35f, nullptr, &center);
+            ImGuiID assetList = bottom;
+            const ImGuiID assetDetails = ImGui::DockBuilderSplitNode(assetList, ImGuiDir_Right, 0.62f, nullptr, &assetList);
             ImGui::DockBuilderDockWindow("Hierarchy", left);
             ImGui::DockBuilderDockWindow("Inspector", right);
             ImGui::DockBuilderDockWindow("Scene viewport", center);
-            ImGui::DockBuilderDockWindow("Assets", bottom);
-            ImGui::DockBuilderDockWindow("Scene file / status", bottom);
+            ImGui::DockBuilderDockWindow("Assets", assetList);
+            ImGui::DockBuilderDockWindow("Asset details", assetDetails);
+            ImGui::DockBuilderDockWindow("Scene file / status", assetList);
             ImGui::DockBuilderFinish(id);
             resetLayout_ = false;
         }
@@ -905,7 +921,7 @@ private:
                 ImGui::EndMenu();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("HELL  /  Native workspace 0.7");
+            ImGui::TextDisabled("HELL  /  Native workspace 0.8");
             ImGui::EndDisabled();
             ImGui::EndMainMenuBar();
         }
@@ -982,9 +998,9 @@ private:
         if (ImGui::Button("Redo")) document_->Redo();
         ImGui::TextWrapped("%s", status_.CString());
         ImGui::TextDisabled("Ctrl+S: save | Ctrl+Z/Y: undo/redo | Ctrl+D: duplicate | Delete: remove selected node");
-        ImGui::TextDisabled("Play uses native components only. Importing and game export are not implemented yet.");
+        ImGui::TextDisabled("Play uses native components only. OBJ imports produce static meshes; game export is not implemented yet.");
         ImGui::End();
-        if (showAssets_) AssetBrowser();
+        if (showAssets_) { AssetBrowser(); assets_->Draw(*document_, status_); }
         ImGui::EndDisabled();
         ImGui::SetNextWindowPos(ImVec2(0, height - footerHeight));
         ImGui::SetNextWindowSize(ImVec2(width, footerHeight));
@@ -999,7 +1015,7 @@ private:
         ImGui::End();
         if (action_)
         {
-            if (!document_->IsDirty())
+            if (!document_->IsDirty() && !(action_ == 3 && assets_->IsDirty()))
             {
                 const int action = action_;
                 action_ = 0;
@@ -1010,7 +1026,7 @@ private:
         }
         if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
-            ImGui::TextUnformatted("Discard unsaved scene changes?");
+            ImGui::TextUnformatted(action_ == 3 && assets_->IsDirty() ? "Discard unsaved scene / material edits and quit?" : "Discard unsaved scene changes?");
             if (ImGui::Button("Discard"))
             {
                 const int action = action_;
@@ -1032,6 +1048,12 @@ private:
             std::puts("HELL_EDITOR_SMOKE_OK");
             quit_ = true;
         }
+    }
+
+    void RunAssetTests()
+    {
+        exitCode_ = RunAssetChecks(context_);
+        engine_->Exit();
     }
 
     void RunGizmoTests()
@@ -1120,6 +1142,8 @@ private:
     bool gizmoEditing_ = false;
     bool gizmoCancelled_ = false;
     bool gizmoSelfTest_ = false;
+    bool assetSelfTest_ = false;
+    std::unique_ptr<Hell::AssetWorkspace> assets_;
     unsigned gizmoNode_ = 0;
     float moveSnap_ = 0.5f;
     float rotateSnap_ = 15.0f;
