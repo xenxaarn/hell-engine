@@ -1,0 +1,60 @@
+name: Linux native editor
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      SDL_VIDEODRIVER: x11
+      XDG_DATA_HOME: ${{ runner.temp }}/hell-engine-data
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+            libgl1-mesa-dev libglu1-mesa-dev libx11-dev libxext-dev \
+            libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libasound2-dev \
+            libssl-dev zlib1g-dev xvfb xauth
+      - name: Configure
+        run: cmake --preset linux-hell-editor
+      - name: Build editor, player, and tests
+        run: cmake --build --preset linux-hell-editor --parallel 2
+      - name: Run native regression tests
+        run: ctest --preset linux-hell-editor
+      - name: Build without self-tests
+        run: |
+          cmake --preset linux-hell-editor -DATOMIC_BUILD_TESTS=OFF
+          cmake --build --preset linux-hell-editor --target HellEditor --parallel 2
+          if ./out/build/linux-hell-editor/bin/HellEditor --self-test > self-test-disabled.log 2>&1; then
+            echo "A tests-disabled build unexpectedly accepted --self-test"
+            exit 1
+          fi
+          grep -F "Self-tests are disabled" self-test-disabled.log
+      - name: Smoke-test production editor
+        run: |
+          xvfb-run -a -s "-screen 0 1440x1000x24 -ac" timeout 30s ./out/build/linux-hell-editor/bin/HellEditor --smoke-test | tee editor-smoke.log
+          grep -F HELL_EDITOR_SMOKE_OK editor-smoke.log
+      - name: Preserve diagnostic logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-native-logs
+          if-no-files-found: ignore
+          path: |
+            out/build/linux-hell-editor/Testing/Temporary/*.log
+            self-test-disabled.log
+            editor-smoke.log

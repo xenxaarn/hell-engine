@@ -6,8 +6,6 @@
 #include <Atomic/Core/Attribute.h>
 #include <Atomic/Input/InputEvents.h>
 #include <Atomic/Input/Input.h>
-#include "GizmoTests.h"
-#include "AssetTests.h"
 #include <Atomic/Resource/XMLFile.h>
 #include <Atomic/Graphics/Camera.h>
 #include <Atomic/Graphics/Drawable.h>
@@ -45,8 +43,12 @@
 #include "GizmoTransform.h"
 #include "AssetWorkspace.h"
 #include "ProjectWorkspace.h"
+#ifdef HELL_EDITOR_SELF_TESTS
+#include "GizmoTests.h"
+#include "AssetTests.h"
 #include "ProjectTests.h"
 #include "AuthoringTests.h"
+#endif
 #include <ImGuizmo.h>
 #include <imgui_internal.h>
 
@@ -97,10 +99,8 @@ public:
         engineParameters_[EP_LOG_NAME] = preferences + "HellEditor.log";
         engineParameters_[EP_RESOURCE_PREFIX_PATHS] = "";
         engineParameters_[EP_RESOURCE_PATHS] = GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/CoreData;" + GetSubsystem<FileSystem>()->GetProgramDir() + "Resources/Editor";
-        std::snprintf(path_, sizeof(path_), "%sScene.xml", preferences.CString());
         iniPath_ = preferences + "workspace-v091.ini";
         sessionPath_ = preferences + "session-v09.xml";
-        path_[0]=0;
     }
 
     void Start() override
@@ -108,11 +108,17 @@ public:
         document_.reset(new SceneDocument(context_));
         if (selfTest_)
         {
+#ifdef HELL_EDITOR_SELF_TESTS
             if (authoringSelfTest_) { exitCode_=RunAuthoringChecks(context_); engine_->Exit(); }
             else if (projectSelfTest_) { exitCode_=RunProjectChecks(context_); engine_->Exit(); }
             else if (assetSelfTest_) RunAssetTests();
             else if (gizmoSelfTest_) RunGizmoTests();
             else RunTests();
+#else
+            std::fputs("Self-tests are disabled. Configure with ATOMIC_BUILD_TESTS=ON to run them.\n",stderr);
+            exitCode_=1;
+            engine_->Exit();
+#endif
             return;
         }
         engine_->SetMaxFps(60);
@@ -163,6 +169,8 @@ public:
     }
 
 private:
+    enum class PendingAction { None, NewScene, Quit, OpenScene, OpenProject };
+
     void ResetCamera()
     {
         camera_->SetOrthographic(false); camera_->SetFillMode(FILL_SOLID); viewMode_=0;
@@ -189,7 +197,7 @@ private:
         texture_->GetRenderSurface()->SetUpdateMode(SURFACE_UPDATEALWAYS);
     }
 
-    void RequestExit(StringHash, VariantMap&) { RequestAction(3); }
+    void RequestExit(StringHash, VariantMap&) { RequestAction(PendingAction::Quit); }
 
     void FrameStart(StringHash, VariantMap&)
     {
@@ -216,7 +224,7 @@ private:
         status_ = play_.Status().c_str();
     }
 
-    void RequestAction(int action)
+    void RequestAction(PendingAction action)
     {
         document_->FinishEdit();
         if (document_->IsDirty() || (assets_ && assets_->IsDirty()))
@@ -225,22 +233,20 @@ private:
             ApplyAction(action);
     }
 
-    void ApplyAction(int action)
+    void ApplyAction(PendingAction action)
     {
-        if (action == 1)
+        if (action == PendingAction::NewScene)
         {
             document_->New(); path_[0]=0; RememberSession();
         }
-        else if (action == 2)
-            OpenScene(sceneInput_);
-        else if (action == 3)
+        else if (action == PendingAction::Quit)
             quit_ = true;
-        else if (action == 4)
+        else if (action == PendingAction::OpenScene)
         {
             OpenScene(pendingScene_);
             pendingScene_.Clear();
         }
-        else if (action == 5)
+        else if (action == PendingAction::OpenProject)
             SwitchProject(pendingProject_);
         viewport_->SetScene(document_->GetScene());
     }
@@ -324,7 +330,7 @@ private:
             ImGui::SetNextItemWidth(560); if (ImGui::InputText("##ScenePath",sceneInput_,sizeof(sceneInput_))) replaceScene_=false;
             if (ImGui::Button(sceneDialog_==1 ? "Open" : "Save"))
             {
-                if (sceneDialog_==1) { pendingScene_=sceneInput_; sceneDialog_=0; ImGui::CloseCurrentPopup(); RequestAction(4); }
+                if (sceneDialog_==1) { pendingScene_=sceneInput_; sceneDialog_=0; ImGui::CloseCurrentPopup(); RequestAction(PendingAction::OpenScene); }
                 else
                 {
                     const String candidate=sceneInput_,parent=CanonicalPath(GetPath(candidate));
@@ -341,7 +347,7 @@ private:
                 }
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel")) { sceneDialog_=0; resumeAction_=0; replaceScene_=false; ImGui::CloseCurrentPopup(); }
+            if (ImGui::Button("Cancel")) { sceneDialog_=0; resumeAction_=PendingAction::None; replaceScene_=false; ImGui::CloseCurrentPopup(); }
             ImGui::TextWrapped("%s",status_.CString());
             if (replaceScene_)
             {
@@ -369,14 +375,14 @@ private:
             {
                 const bool ok=projectDialog_==1 ? Hell::ReadProject(context_,projectInput_,pendingProject_,status_) :
                     Hell::CreateProject(context_,projectInput_,projectName_,pendingProject_,status_);
-                if (ok) { projectDialog_=0; ImGui::CloseCurrentPopup(); RequestAction(5); }
+                if (ok) { projectDialog_=0; ImGui::CloseCurrentPopup(); RequestAction(PendingAction::OpenProject); }
             }
             ImGui::SameLine(); if (ImGui::Button("Cancel")) { projectDialog_=0; ImGui::CloseCurrentPopup(); }
             ImGui::TextWrapped("%s",status_.CString()); ImGui::EndPopup();
         }
-        if (resumeAction_ && !sceneDialog_)
+        if (resumeAction_ != PendingAction::None && !sceneDialog_)
         {
-            const int next=resumeAction_; resumeAction_=0;
+            const auto next=resumeAction_; resumeAction_=PendingAction::None;
             if (!document_->IsDirty()) RequestAction(next);
         }
     }
@@ -912,7 +918,7 @@ private:
             return true;
         }
         if (gizmoEditing_ && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-            !GetSubsystem<Input>()->HasFocus() || action_ || quit_))
+            !GetSubsystem<Input>()->HasFocus() || action_ != PendingAction::None || quit_))
         {
             ImGuizmo::Enable(false);
             document_->CancelEdit();
@@ -1194,7 +1200,7 @@ private:
                     else
                     {
                         pendingScene_ = candidate;
-                        RequestAction(4);
+                        RequestAction(PendingAction::OpenScene);
                     }
                 }
             }
@@ -1267,16 +1273,16 @@ private:
             ImGui::BeginDisabled(gizmoEditing_);
             if (ImGui::BeginMenu("Scene"))
             {
-                if (ImGui::MenuItem("New")) RequestAction(1);
+                if (ImGui::MenuItem("New")) RequestAction(PendingAction::NewScene);
                 if (ImGui::MenuItem("Save", "Ctrl+S")) SaveScene();
                 if (ImGui::MenuItem("Open...", "Ctrl+O")) sceneDialog_=1;
                 if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S")) SaveScene(true);
                 if (ImGui::BeginMenu("Recent scenes"))
                 {
-                    for (const auto& file:session_.recentScenes) if (ImGui::MenuItem(file.CString())) { pendingScene_=file; RequestAction(4); }
+                    for (const auto& file:session_.recentScenes) if (ImGui::MenuItem(file.CString())) { pendingScene_=file; RequestAction(PendingAction::OpenScene); }
                     ImGui::EndMenu();
                 }
-                if (ImGui::MenuItem("Quit")) RequestAction(3);
+                if (ImGui::MenuItem("Quit")) RequestAction(PendingAction::Quit);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Project"))
@@ -1286,7 +1292,7 @@ private:
                 if (ImGui::BeginMenu("Recent projects"))
                 {
                     for (const auto& file:session_.recentProjects) if (ImGui::MenuItem(file.CString()))
-                    { if (Hell::ReadProject(context_,file,pendingProject_,status_)) RequestAction(5); }
+                    { if (Hell::ReadProject(context_,file,pendingProject_,status_)) RequestAction(PendingAction::OpenProject); }
                     ImGui::EndMenu();
                 }
                 if (ImGui::MenuItem("Set current scene as startup",nullptr,false,!project_.file.Empty() && path_[0] && !document_->IsDirty()))
@@ -1310,7 +1316,7 @@ private:
             if (ImGui::BeginMenu("View"))
             {
                 if (ImGui::MenuItem("Reset camera")) ResetCamera();
-                if (ImGui::MenuItem("Project / Assets")) showAssets_ = true;
+                if (ImGui::MenuItem("Content Browser")) { showAssets_=true; focusContent_=true; }
                 if (ImGui::MenuItem("Reset workspace")) resetLayout_ = true;
                 ImGui::EndMenu();
             }
@@ -1399,12 +1405,12 @@ private:
         ImGui::TextUnformatted(status_.CString());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",status_.CString());
         ImGui::End();
-        if (action_)
+        if (action_ != PendingAction::None)
         {
             if (!document_->IsDirty() && !assets_->IsDirty())
             {
-                const int action = action_;
-                action_ = 0;
+                const auto action = action_;
+                action_ = PendingAction::None;
                 ApplyAction(action);
             }
             else
@@ -1419,7 +1425,7 @@ private:
             {
                 if (assets_->SaveConfirmed(status_))
                 {
-                    const int next=action_; action_=0;
+                    const auto next=action_; action_=PendingAction::None;
                     if (SaveScene()) ApplyAction(next); else if (sceneDialog_) resumeAction_=next;
                     ImGui::CloseCurrentPopup();
                 }
@@ -1427,8 +1433,8 @@ private:
             ImGui::SameLine();
             if (ImGui::Button("Discard"))
             {
-                const int action = action_;
-                action_ = 0;
+                const auto action = action_;
+                action_ = PendingAction::None;
                 if (assets_->IsDirty()) { assets_.reset(new Hell::AssetWorkspace(context_)); assets_->SetRoot(resourceRoot_); }
                 ApplyAction(action);
                 ImGui::CloseCurrentPopup();
@@ -1436,7 +1442,7 @@ private:
             ImGui::SameLine();
             if (ImGui::Button("Cancel"))
             {
-                action_ = 0;
+                action_ = PendingAction::None;
                 pendingScene_.Clear();
                 ImGui::CloseCurrentPopup();
             }
@@ -1450,6 +1456,7 @@ private:
         }
     }
 
+#ifdef HELL_EDITOR_SELF_TESTS
     void RunAssetTests()
     {
         exitCode_ = RunAssetChecks(context_);
@@ -1536,6 +1543,8 @@ private:
         engine_->Exit();
     }
 
+#endif
+
     Hell::TransformTool tool_ = Hell::TransformTool::Move;
     bool localGizmo_ = false;
     bool snapGizmo_ = false;
@@ -1560,7 +1569,8 @@ private:
     Hell::WorkspaceSession session_;
     String sessionPath_;
     char sceneInput_[1024]={}, projectInput_[1024]={}, projectName_[129]="New project";
-    int sceneDialog_=0, projectDialog_=0, resumeAction_=0;
+    int sceneDialog_=0, projectDialog_=0;
+    PendingAction resumeAction_=PendingAction::None;
     bool replaceScene_=false;
     String resourceRoot_;
     String assetFolder_;
@@ -1588,7 +1598,7 @@ private:
     char path_[1024] = {};
     int width_ = 0;
     int height_ = 0;
-    int action_ = 0;
+    PendingAction action_ = PendingAction::None;
     unsigned frames_ = 0;
     float yaw_ = 0;
     float pitch_ = 0;

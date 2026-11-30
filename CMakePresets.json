@@ -58,6 +58,9 @@
       "configurePreset": "linux-native",
       "output": {
         "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     },
     {

@@ -15,3 +15,14 @@ add_test(NAME Hell.BuildRejectLegacyAssetTools
         -B "${CMAKE_CURRENT_BINARY_DIR}/RejectLegacyAssetTools"
         -DHELL_BUILD_ASSET_TOOLS=ON)
 set_tests_properties(Hell.BuildRejectLegacyAssetTools PROPERTIES WILL_FAIL TRUE TIMEOUT 15)
+
+find_program(HELL_GIT_EXECUTABLE git)
+if (HELL_GIT_EXECUTABLE)
+    add_test(NAME Hell.RepositoryHygiene
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_ROOT=${ATOMIC_SOURCE_DIR}"
+            "-DPROBE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/IgnorePolicyProbe"
+            "-DGIT_EXECUTABLE=${HELL_GIT_EXECUTABLE}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/CheckRepositoryHygiene.cmake")
+    set_tests_properties(Hell.RepositoryHygiene PROPERTIES TIMEOUT 15)
+endif ()

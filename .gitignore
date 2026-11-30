@@ -32,3 +32,11 @@ Script/Haxe/*
 
 # local patch exports
 /hell-engine-native-editor-*.patch
+
+/CMakeUserPresets.json
+/CMakeCache.txt
+/CMakeFiles/
+/compile_commands.json
+/cmake_install.cmake
+/CTestTestfile.cmake
+/Testing/
