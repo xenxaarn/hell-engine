@@ -23,3 +23,6 @@ Script/TypeScript/**/*.d.ts
 Script/Haxe/*
 **/.vscode
 .idea
+
+/out/
+/.compat/

@@ -1,17 +1,12 @@
 #!/bin/sh
 
-NODE1=$(which nodejs)
-NODE2=$(which node)
-
-if   [ -x "$NODE1" ]; then
-  NODE=$NODE1
-elif [ -x "$NODE2" ]; then
-  NODE=$NODE2
+if command -v node >/dev/null 2>&1; then
+    NODE=$(command -v node)
+elif command -v nodejs >/dev/null 2>&1; then
+    NODE=$(command -v nodejs)
+else
+    echo "Please install Node.js (node or nodejs on PATH)." >&2
+    exit 1
 fi
 
-if [ ! -x "$NODE" ]; then
-  echo "Please install Node.JS"
-  return 1
-fi
-
-$NODE $@
+exec "$NODE" "$@"

@@ -7,6 +7,10 @@ var buildTasks = require("./BuildTasks");
 var atomicRoot = config.atomicRoot;
 var buildDir = config.artifactsRoot + "Build/Linux/";
 var editorAppFolder = config.artifactsRoot + "AtomicEditor/";
+var buildJobs = process.env.ATOMIC_BUILD_JOBS || "2";
+if (!/^[1-9][0-9]*$/.test(buildJobs)) {
+    throw new Error("ATOMIC_BUILD_JOBS must be a positive integer");
+}
 
 function copyAtomicNET() {
 
@@ -77,7 +81,7 @@ namespace('build', function() {
 
         process.chdir(buildDir);
 
-        var cmds = ["make AtomicEditor AtomicPlayer -j2"];
+        var cmds = ["make AtomicEditor AtomicPlayer -j" + buildJobs];
 
         jake.exec(cmds, function() {
 
@@ -116,8 +120,8 @@ namespace('build', function() {
         var cmds = [];
 
         // Generate Atomic solution, AtomicTool binary, and script bindings
-        cmds.push("cmake ../../../ -DATOMIC_DEV_BUILD=0 -DCMAKE_BUILD_TYPE=" + config["config"]);
-        cmds.push("make AtomicNETNative -j2")
+        cmds.push("cmake ../../../ -DATOMIC_DEV_BUILD=0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=" + config["config"]);
+        cmds.push("make AtomicNETNative -j" + buildJobs)
 
         jake.exec(cmds, function() {
 

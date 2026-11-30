@@ -825,6 +825,7 @@ TBWidget *TBDockWindow::GetDockContent()
     TBLayout *lo1 = GetWidgetByIDAndType<TBLayout>(TBID("undocklayout"));
     if ( lo1 )
         return lo1->GetChildFromIndex(0);
+    return NULL;
 }
 
 bool TBDockWindow::HasDockContent()

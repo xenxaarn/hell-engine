@@ -1,9 +1,12 @@
 #!/usr/bin/env sh
+set -eu
 
-if [ "$(uname)" = "Darwin" ]; then
-    ./Build/Mac/node/node ./Build/Scripts/Bootstrap.js buildeditor "$@"
-elif [ "$(expr substr $(uname -s) 1 5)" = "Linux" ]; then
-    ./Build/Linux/node/node ./Build/Scripts/Bootstrap.js buildeditor "$@"
-elif [ "$(expr substr $(uname -s) 1 7)" = "MSYS_NT" ]; then
-    ./Build/Windows/node/node.exe ./Build/Scripts/Bootstrap.js buildeditor "$@"
-fi
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$root"
+case "$(uname -s)" in
+    Darwin) node="$root/Build/Mac/node/node" ;;
+    Linux) node="$root/Build/Linux/node/node" ;;
+    MSYS_NT*|MINGW*) node="$root/Build/Windows/node/node.exe" ;;
+    *) echo "Unsupported build host: $(uname -s)" >&2; exit 1 ;;
+esac
+exec "$node" "$root/Build/Scripts/Bootstrap.js" buildeditor "$@"

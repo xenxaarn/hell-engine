@@ -218,16 +218,16 @@ int main() { return 0; }
 #ifdef signal
 # undef signal
 #endif
-#ifdef __cplusplus
-extern "C" void (*signal (int, void (*)(int)))(int);
-#else
-void (*signal ()) ();
-#endif
+static void curl_test_signal_handler(int sig)
+{
+  (void)sig;
+}
 
 int
-main ()
+main(void)
 {
-  return 0;
+  void (*previous_handler)(int) = signal(SIGINT, curl_test_signal_handler);
+  return previous_handler == SIG_ERR;
 }
 #endif
 #ifdef HAVE_INET_NTOA_R_DECL

@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {"major": 3, "minor": 21, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "linux-native",
+      "displayName": "Linux native engine (no legacy editor or bindings)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "ATOMIC_WEBVIEW": "OFF",
+        "ATOMIC_EDITOR": "OFF",
+        "ATOMIC_JAVASCRIPT": "OFF",
+        "ATOMIC_DOTNET": "OFF",
+        "ATOMIC_CPLUSPLUS_EXAMPLES": "OFF",
+        "ATOMIC_PROFILING": "OFF",
+        "ATOMIC_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [{"name": "linux-native", "configurePreset": "linux-native", "targets": ["AtomicCoreTests"], "jobs": 2}],
+  "testPresets": [{"name": "linux-native", "configurePreset": "linux-native", "output": {"outputOnFailure": true}}]
+}

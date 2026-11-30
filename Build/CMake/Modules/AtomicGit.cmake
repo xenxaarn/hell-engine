@@ -1,6 +1,11 @@
 
 macro (initialize_submodule target_dir result_variable)
-    file(GLOB SUBMODULE_FILES ${target_dir}/*)
+    if (IS_ABSOLUTE "${target_dir}")
+        set(_atomic_submodule_path "${target_dir}")
+    else ()
+        set(_atomic_submodule_path "${ATOMIC_SOURCE_DIR}/${target_dir}")
+    endif ()
+    file(GLOB SUBMODULE_FILES "${_atomic_submodule_path}/*")
     list(LENGTH SUBMODULE_FILES SUBMODULE_FILES_LEN)
 
     if (SUBMODULE_FILES_LEN LESS 2)
@@ -8,7 +13,7 @@ macro (initialize_submodule target_dir result_variable)
         find_package(Git REQUIRED)
         if (GIT_FOUND)
             execute_process(
-                COMMAND git submodule update --init --remote "${target_dir}"
+                COMMAND "${GIT_EXECUTABLE}" submodule update --init -- "${target_dir}"
                 WORKING_DIRECTORY ${ATOMIC_SOURCE_DIR}
                 RESULT_VARIABLE SUBMODULE_RESULT
             )

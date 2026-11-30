@@ -26,8 +26,9 @@
 #include "../Script/ScriptComponent.h"
 #include "../Metrics/Metrics.h"
 
-#ifdef ATOMIC_PLATFORM_WEB
 #include <stdio.h>
+
+#ifdef ATOMIC_PLATFORM_WEB
 #include <stdlib.h>
 #endif
 

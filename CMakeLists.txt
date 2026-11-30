@@ -1,7 +1,12 @@
 
-project(Atomic)
+cmake_minimum_required(VERSION 3.10)
 
-cmake_minimum_required(VERSION 3.3)
+if (CMAKE_VERSION VERSION_GREATER_EQUAL "4.0" AND
+    NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+endif ()
+
+project(Atomic LANGUAGES C CXX)
 
 set(ATOMIC_SOURCE_DIR ${Atomic_SOURCE_DIR})
 set(CMAKE_MODULE_PATH ${ATOMIC_SOURCE_DIR}/Build/CMake/Modules)
@@ -26,6 +31,10 @@ ENDIF ()
 
 if (ATOMIC_DEV_BUILD)
     add_definitions("-DATOMIC_DEV_BUILD=1")
+endif ()
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID AND NOT WEB)
+    set(LINUX TRUE)
 endif ()
 
 include(AtomicPlatform)
@@ -72,4 +81,10 @@ if (ATOMIC_DESKTOP AND ATOMIC_DEV_BUILD)
             add_subdirectory(Submodules/AtomicExamples/FeatureExamples/CPlusPlus)
         endif ()
     endif ()
+endif ()
+
+option(ATOMIC_BUILD_TESTS "Build native engine smoke tests" OFF)
+if (ATOMIC_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(Tests)
 endif ()
